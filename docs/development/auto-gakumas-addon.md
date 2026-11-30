@@ -52,4 +52,6 @@ py -3.12 tools/setup_auto_gakumas.py --verify --source-dir C:/PATH/TO/auto-gakum
 
 每轮本战使用对应的实际编队和开局状态。更新编队文件后重新启动任务。状态核对未通过时，程序记录原因并使用 EX。
 
+实机手牌的自定义效果尚未自动映射，识别到自定义卡时会交回 EX。手工核实状态后的离线模拟，不代表该场已由实验策略自动接管。
+
 本地对照记录位于 `debug/policy-experiment/<本次运行编号>/decisions.jsonl`。当前实验用于比较选择与耗时，离线模拟分数不代表完整实机培育成绩。
