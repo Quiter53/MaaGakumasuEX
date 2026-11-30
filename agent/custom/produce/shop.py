@@ -66,7 +66,7 @@ class ProduceShoppingAuto(CustomAction):
         A repeated shop callback, unknown frame or disconnect is not a new
         visit: those paths must retain the pending receipt/exit protections.
         """
-        cls._visit_state(context, exit_pending=False, heal_pending=False, custom_pending=False, custom_blocked=False)
+        cls._visit_state(context, exit_pending=False, heal_pending=False, custom_pending=False, custom_blocked=False, drink_capacity=None)
         cls._delete_cancel_state(context, pending=False)
         cls._shop_delete_visit(context, reset=True)
 
@@ -121,6 +121,7 @@ class ProduceShoppingAuto(CustomAction):
         replacement = set(replacement_section.get("cards", [])) if replacement_section.get("enabled") else set()
         blocked = {"drinks": [], "cards": []}
         attempts = 0
+        full_retry = False
         self._disconnect_detected = False
         self._owned_drinks = None
         self._inventory_read_failed = False
@@ -300,6 +301,14 @@ class ProduceShoppingAuto(CustomAction):
                     return True
                 break
             if status == "full":
+                if not full_retry and self._visit_state(context).get("drink_capacity") in (3, 4):
+                    full_retry = True
+                    blocked[blocked_key].remove(selected["box"])
+                    image = self._wait_shop_ready(context)
+                    if image is None:
+                        return self._finish_optional_shop(context)
+                    logger.info("咨询已核实实际饮料上限，重新判断是否用非目标腾位")
+                    continue
                 logger.info("咨询饮料栏已满，结束饮料购买，保留已有饮料")
                 break
             if status == "no-funds":
@@ -330,6 +339,8 @@ class ProduceShoppingAuto(CustomAction):
         from custom.shop import shop_occupied
 
         previous = shop_occupied(context, image)
+        marker = context.run_recognition("ProduceShoppingDrinkFull", image)
+        previous_full = bool(marker and marker.hit)
         for _ in range(4):
             if context.tasker.stopping:
                 return None
@@ -339,9 +350,23 @@ class ProduceShoppingAuto(CustomAction):
                 self._disconnect_detected = True
                 return None
             occupied = shop_occupied(context, image)
-            if occupied == previous:
-                return len(occupied) >= 4
+            marker = context.run_recognition("ProduceShoppingDrinkFull", image)
+            full = bool(marker and marker.hit)
+            if occupied == previous and full == previous_full:
+                known = self._visit_state(context).get("drink_capacity")
+                if full and (len(occupied) not in (3, 4) or (known in (3, 4) and len(occupied) < known)):
+                    logger.warning("商店已显示满栏，但实际饮料占位未完整确认")
+                    return None
+                # Four observed bottles exhaust the supported four UI slots.
+                # Three require the actual full control; never assume that a
+                # partially filled four-slot inventory has capacity three or
+                # downgrade capacity already established during this visit.
+                if len(occupied) == 4 or (full and len(occupied) in (3, 4)):
+                    known = len(occupied)
+                    self._visit_state(context, drink_capacity=known)
+                return len(occupied) >= known if known in (3, 4) else False
             previous = occupied
+            previous_full = full
         logger.warning("商店饮料栏位未稳定，暂不购买或刷新")
         return None
 
@@ -351,7 +376,8 @@ class ProduceShoppingAuto(CustomAction):
         if owned is None:
             owned = self._read_owned_drinks(context)
             self._owned_drinks = owned
-        if owned is None or len(owned) != 4 or any(not item.get("verified") for item in owned.values()):
+        capacity = self._visit_state(context).get("drink_capacity") or 4
+        if owned is None or len(owned) != capacity or any(not item.get("verified") for item in owned.values()):
             self._inventory_read_failed = True
             logger.warning("满栏饮料身份未完整确认，不丢弃、不购买")
             return None
@@ -1246,7 +1272,8 @@ class ProduceShoppingAuto(CustomAction):
         if owned is None:
             self._inventory_read_failed = True
             return False
-        slot = choose_discard(owned or {}, wanted_id, non_target_only=non_target_only)
+        capacity = self._visit_state(context).get("drink_capacity") or 4
+        slot = choose_discard(owned or {}, wanted_id, non_target_only=non_target_only, capacity=capacity)
         if slot is None:
             return False
         expected_name = owned[slot]["name"]
@@ -1254,6 +1281,12 @@ class ProduceShoppingAuto(CustomAction):
         if context.tasker.stopping or shared._detect_disconnect_screen(context, image):
             self._disconnect_detected = bool(shared._detect_disconnect_screen(context, image))
             return False
+        before_slots = shop_occupied(context, image)
+        if before_slots != set(owned):
+            logger.warning("商店腾位前饮料占位已变化，停止本次丢弃")
+            self._inventory_read_failed = True
+            return False
+        before_count = len(before_slots)
         context.tasker.controller.post_click(*ProduceChooseRewardAuto.INVENTORY_SLOT_CENTERS[slot]).wait()
         time.sleep(0.65)
         image = context.tasker.controller.post_screencap().wait().get()
@@ -1294,7 +1327,7 @@ class ProduceShoppingAuto(CustomAction):
             if shared._detect_disconnect_screen(context, image):
                 self._disconnect_detected = True
                 return False
-            settled = len(shop_occupied(context, image)) == 3 and not read_discard_confirmation(context, image, expected_name)
+            settled = len(shop_occupied(context, image)) == before_count - 1 and not read_discard_confirmation(context, image, expected_name)
             stable = stable + 1 if settled else 0
             if stable >= 2:
                 break
@@ -1440,6 +1473,7 @@ class ProduceShoppingAuto(CustomAction):
                 return "unavailable"
             full = context.run_recognition("ProduceShoppingDrinkFull", image)
             if full and full.hit:
+                self._drink_inventory_full(context, image)
                 logger.info("目标饮料身份已确认，持有数已满，停止购买")
                 # Capacity-full is an inline disabled exchange button, not a
                 # modal dialog.  The same card/drink list is still clickable.
@@ -1880,6 +1914,7 @@ class ProduceHIFIntervalShoppingAuto(ProduceShoppingAuto):
         self._owned_drinks = None
         self._inventory_read_failed = False
         refreshes, purchases, unreadable = 0, 0, 0
+        full_retry = False
         bought_boxes = []
         health_checked = False
         customization_checked = False
@@ -1956,6 +1991,10 @@ class ProduceHIFIntervalShoppingAuto(ProduceShoppingAuto):
                     context, selected["box"], selected["name"], is_drink=True, drink_id=selected["id"], expected_price=selected["price"]
                 )
                 if status == "full":
+                    if not full_retry and self._visit_state(context).get("drink_capacity") in (3, 4):
+                        full_retry = True
+                        logger.info("HIF轮间商店: 已核实实际饮料上限，重新判断非目标腾位")
+                        continue
                     logger.info("HIF轮间商店: 饮料栏已满，停止购买和刷新")
                     break
                 if status == "disconnected":

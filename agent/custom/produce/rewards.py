@@ -513,13 +513,12 @@ class ProduceChooseRewardAuto(CustomAction):
         occupied = cls._scan_inventory_occupancy(context, image, all_inventory)
         # The reward's reject selector is shown only at capacity. It remains
         # present when a bottle is selected and the reward heading disappears.
-        # Identity matching is partial evidence, not an inventory count: a
-        # coffee icon and its gray ring may both miss their visual thresholds.
+        # This proves only that the current inventory is full. It does not
+        # identify its capacity or authorize clicks on an unseen fourth slot.
         full_control = context.run_recognition("ProduceDrinkRewardFullFlag", image)
         capacity_confirmed = bool(full_control and full_control.hit)
-        if capacity_confirmed:
-            occupied = set(range(4))
-        complete = len(all_reward) == len(cls.REWARD_SLOTS) and set(all_inventory) == occupied
+        complete = (len(all_reward) == len(cls.REWARD_SLOTS) and set(all_inventory) == occupied
+                    and not (capacity_confirmed and len(occupied) < 3))
         reward = {i: item for i, item in all_reward.items() if item["id"] in TARGET_NAMES}
         inventory = {i: item for i, item in all_inventory.items() if item["id"] in TARGET_NAMES}
         if not complete:
@@ -736,10 +735,7 @@ class ProduceChooseRewardAuto(CustomAction):
         if context.tasker.stopping:
             return False
         before = context.tasker.controller.post_screencap().wait().get()
-        full_control = context.run_recognition("ProduceDrinkRewardFullFlag", before)
         before_count = cls._reward_inventory_count(context, before)
-        if full_control and full_control.hit:
-            before_count = 4
         point = cls.INVENTORY_SLOT_CENTERS[slot]
         context.tasker.controller.post_click(*point).wait()
         previous, stable, name = None, 0, None
@@ -822,7 +818,7 @@ class ProduceChooseRewardAuto(CustomAction):
         inventory_text = ", ".join(f"{index + 1}:{item['name']}" for index, item in inventory.items())
         logger.info(f"饮料奖励现场识别: full={full} occupied={sorted(occupied)} reward={{{reward_text}}} inventory={{{inventory_text}}}")
         if state.get("capacity_confirmed") and state.get("unknown_inventory"):
-            logger.info(f"饮料满栏控件已确认4栏占用；图标名称未确认栏位={sorted(i + 1 for i in state['unknown_inventory'])}，腾位前按详情核名")
+            logger.info(f"饮料栏位已满；已看到但名称未确认的栏位={sorted(i + 1 for i in state['unknown_inventory'])}，腾位前按详情核名")
 
         # Never keep clicking drink coordinates when the live page explicitly
         # says it is a card reward.  This second check covers a title that
@@ -855,7 +851,7 @@ class ProduceChooseRewardAuto(CustomAction):
                 return cls._skip_drink_reward(context, image, "满栏识别不稳定，不执行破坏性删除")
             return cls._skip_drink_reward(context, image, "满栏且识别不稳定")
 
-        all_target = len(inventory) == 4
+        all_target = bool(occupied) and occupied <= set(inventory)
         non_target_slots = sorted(occupied - set(inventory))
         if all_target:
             return cls._skip_drink_reward(context, image, "满栏均为目标饮料，保留全部库存，允许重复")

@@ -20,7 +20,11 @@ class HandReadError(ValueError):
 
 def title_key(text):
     """Ignore typography, but preserve the upgrade suffix in the identity."""
-    return ''.join(c for c in unicodedata.normalize('NFKC', text).casefold() if c.isalnum() or c == '+')
+    normalized = unicodedata.normalize('NFKC', text).casefold()
+    # OCR cannot distinguish the identically drawn hiragana/katakana へ/ヘ.
+    # Compare kana in one script; catalog collisions still remain ambiguous.
+    normalized = ''.join(chr(ord(c) + 0x60) if '\u3041' <= c <= '\u3096' else c for c in normalized)
+    return ''.join(c for c in normalized if c.isalnum() or c == '+')
 
 
 def _catalog(db):

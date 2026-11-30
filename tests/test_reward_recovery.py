@@ -3,6 +3,7 @@
 import sys
 import json
 import unittest
+from copy import deepcopy
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -42,8 +43,22 @@ class Scene:
         self.confirm_clicks = 0
         self.clicks = []
         self.recognitions = []
+        self.nodes = {}
         self.on_click = None
         self.tasker = SimpleNamespace(stopping=False, controller=self)
+
+    def get_node_data(self, name):
+        return deepcopy(self.nodes.get(name, {}))
+
+    def override_pipeline(self, updates):
+        def merge(target, patch):
+            for key, value in patch.items():
+                if isinstance(value, dict) and isinstance(target.get(key), dict):
+                    merge(target[key], value)
+                else:
+                    target[key] = deepcopy(value)
+        merge(self.nodes, updates)
+        return True
 
     def frame(self):
         frame = np.zeros((1280, 720, 3), np.uint8)

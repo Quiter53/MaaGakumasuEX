@@ -75,8 +75,8 @@ class DrinkStateFallbackTests(unittest.TestCase):
         self.assertTrue(all(call['roi'][1] == 1150 for call in context.calls))
         self.assertEqual({1: 'b', 2: 'a'}, {slot: item['id'] for slot, item in state['inventory'].items()})
         self.assertEqual(reward, state['all_reward'])
-        self.assertEqual({0, 1, 2, 3}, state['occupied'])
-        self.assertEqual({2, 3}, state['unknown_inventory'])
+        self.assertEqual({0, 1, 2}, state['occupied'])
+        self.assertEqual({2}, state['unknown_inventory'])
         self.assertTrue(state['full'])
         self.assertNotIn('ProduceKeepDrinkFlag', context.nodes)
 
@@ -120,12 +120,22 @@ class DrinkStateFallbackTests(unittest.TestCase):
         context = StateContext(capacity=True)
         state = self.scan(context, {}, {}, set())
         self.assertEqual(4, len(context.calls))
-        self.assertEqual({0, 1, 2, 3}, state['occupied'])
-        self.assertEqual({0, 1, 2, 3}, state['unknown_inventory'])
+        self.assertEqual(set(), state['occupied'])
+        self.assertEqual(set(), state['unknown_inventory'])
         self.assertEqual({}, state['inventory'])
         self.assertTrue(state['full'])
         self.assertTrue(state['capacity_confirmed'])
         self.assertNotIn('ProduceKeepDrinkFlag', context.nodes)
+
+    def test_three_slot_full_control_never_invents_a_fourth_bottle(self):
+        context = StateContext(capacity=True)
+        state = self.scan(context, {0: drink('a'), 1: drink('a'), 2: drink('b')},
+                          {0: drink('a'), 1: drink('a'), 2: drink('b')}, {0, 1, 2})
+        self.assertEqual({0, 1, 2}, state['occupied'])
+        self.assertEqual(set(), state['unknown_inventory'])
+        self.assertTrue(state['visual_complete'])
+        self.assertTrue(state['full'])
+        self.assertEqual([], context.calls)
 
 
 class DrinkScanLatencyTests(unittest.TestCase):

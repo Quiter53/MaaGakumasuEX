@@ -32,6 +32,14 @@ def test_plus_identity_is_preserved():
     assert row['id'] == 153 and possible == []
 
 
+def test_same_drawn_kana_preserves_upgrade_and_catalog_ambiguity():
+    catalog = [{'id': 101, 'name': '輝くキミへ+', 'upgraded_id': None, 'upgraded': 1}]
+    assert hand._resolve_title([line('輝くキミヘ+'),], catalog, 140)[0]['id'] == 101
+    assert hand._resolve_title([line('輝くキミヘ')], catalog, 140)[0] is None
+    catalog.append({'id': 102, 'name': '輝くキミヘ+', 'upgraded_id': None, 'upgraded': 1})
+    assert hand._resolve_title([line('輝くキミヘ+')], catalog, 140) == (None, [101, 102])
+
+
 def test_occluded_upgrade_is_unknown_even_if_base_name_matches():
     row, possible = hand._resolve_title([line('届いて！', right=136)], CATALOG, 140)
     assert row is None and possible == [152, 153]

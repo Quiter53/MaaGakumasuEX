@@ -35,6 +35,15 @@ def test_never_merge_rival_scores():
     assert hud.integer_line(ocr_result(), 99999999) is None
 
 
+def test_animated_background_text_does_not_hide_a_numeric_field():
+    assert hud.integer_line(ocr_result('13', 'FRReODoO'), 99999) == 13
+    assert hud.integer_line(ocr_result('eeeeeeeeeeod', '13'), 99999) == 13
+    assert hud.integer_line(ocr_result('O'), 99999999) == 0
+    assert hud.integer_line(ocr_result('0', '交'), 99999999) == 0
+    assert hud.integer_line(ocr_result('❤７'), 99) == 7
+    assert hud.integer_line(ocr_result('13', '12', 'noise'), 99999) is None
+
+
 def test_native_and_scaled_must_agree():
     ocr = Mock()
     ocr.recognize_array.side_effect = [ocr_result("21"), ocr_result("27")]

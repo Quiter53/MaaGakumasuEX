@@ -17,14 +17,20 @@ GENKI_ROI = (610, 165, 110, 48)
 
 
 def integer_line(result, maximum):
-    lines = result.get('lines', [])
-    if len(lines) != 1:
-        return None
-    text = unicodedata.normalize('NFKC', str(lines[0].get('text', ''))).strip()
-    if not re.fullmatch(r'(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)', text):
-        return None
-    value = int(text.replace(',', ''))
-    return value if 0 <= value <= maximum else None
+    values = []
+    for line in result.get('lines', []):
+        text = unicodedata.normalize('NFKC', str(line.get('text', ''))).strip()
+        # These crops contain only one numeric field. Ignore nonnumeric OCR
+        # from the animated background; the same number must still agree at
+        # native and enlarged resolution. A numeric-context O is zero.
+        text = text.strip('♡♥❤\ufe0f ').replace('O', '0').replace('o', '0')
+        if not re.fullmatch(r'(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)', text):
+            continue
+        value = int(text.replace(',', ''))
+        if not 0 <= value <= maximum:
+            return None
+        values.append(value)
+    return values[0] if len(values) == 1 else None
 
 
 def read_number(ocr, rgb, roi, maximum):
