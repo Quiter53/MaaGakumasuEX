@@ -1,0 +1,136 @@
+{
+  "description": "Synthetic HIF Hiro125 fixture for offline policy comparison; not a captured game state or a recommended player loadout.",
+  "loadout": {
+    "scenario_id": "hif_honsen",
+    "plan": "logic",
+    "p_idol_id": 125,
+    "deck_ids": [
+      742,
+      161,
+      159,
+      129,
+      127,
+      137,
+      181,
+      713,
+      23
+    ],
+    "p_items": [
+      {
+        "item_id": 386
+      }
+    ],
+    "idol_stats": {
+      "vocal": 1400,
+      "dance": 1900,
+      "visual": 2600
+    },
+    "recommended_effect": "goodImpressionTurns",
+    "card_memory_hooks": {
+      "742": {
+        "force_initial_hand": false,
+        "exiles_trouble_on_play": false,
+        "free_extra_use_first_play": false
+      },
+      "161": {
+        "force_initial_hand": false,
+        "exiles_trouble_on_play": false,
+        "free_extra_use_first_play": false
+      },
+      "159": {
+        "force_initial_hand": true,
+        "exiles_trouble_on_play": false,
+        "free_extra_use_first_play": false
+      },
+      "129": {
+        "force_initial_hand": false,
+        "exiles_trouble_on_play": false,
+        "free_extra_use_first_play": false
+      },
+      "127": {
+        "force_initial_hand": false,
+        "exiles_trouble_on_play": false,
+        "free_extra_use_first_play": false
+      },
+      "137": {
+        "force_initial_hand": false,
+        "exiles_trouble_on_play": false,
+        "free_extra_use_first_play": false
+      },
+      "181": {
+        "force_initial_hand": false,
+        "exiles_trouble_on_play": false,
+        "free_extra_use_first_play": false
+      },
+      "713": {
+        "force_initial_hand": false,
+        "exiles_trouble_on_play": false,
+        "free_extra_use_first_play": false
+      },
+      "23": {
+        "force_initial_hand": false,
+        "exiles_trouble_on_play": false,
+        "free_extra_use_first_play": false
+      }
+    },
+    "card_customizations": {},
+    "memory_slots": [],
+    "memory_passives": []
+  },
+  "observation": {
+    "scene_type": "battle_turn",
+    "turn": 1,
+    "turns_remaining": 9,
+    "stamina": 44,
+    "max_stamina": 44,
+    "genki": 0,
+    "score": 0,
+    "card_uses_remaining": 1,
+    "plan": "logic",
+    "scenario_id": "hif_honsen",
+    "week": 7,
+    "idol_stats": {
+      "vocal": 1400,
+      "dance": 1900,
+      "visual": 2600
+    },
+    "buffs": {
+      "goodImpressionTurns": 6,
+      "motivation": 6,
+      "goodConditionTurns": 0,
+      "perfectConditionTurns": 0,
+      "concentration": 0,
+      "halfCostTurns": 0,
+      "doubleCostTurns": 0,
+      "nullifyDebuff": 0
+    },
+    "cards": [],
+    "drinks": [],
+    "p_item_remaining_counts": {},
+    "raw_text": "ビジュアル 4000%"
+  },
+  "hand_ids": [
+    127,
+    129,
+    181
+  ],
+  "reward_ids": [
+    129,
+    137,
+    181,
+    23
+  ],
+  "ex_career": "好印象",
+  "holdout_seeds": [
+    1001,
+    1002,
+    1003,
+    1004,
+    1005,
+    1006,
+    1007,
+    1008,
+    1009,
+    1010
+  ]
+}

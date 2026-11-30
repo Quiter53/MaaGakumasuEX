@@ -17,6 +17,9 @@ class ProduceLoadCardLists(CustomAction):
 
     def run(self, context: Context, argv: CustomAction.RunArg) -> bool:
         from custom.produce.memory.modes import initialize
+        from custom.policy_experiment import configure
+
+        configure(context)
 
         try:
             initialize(context)

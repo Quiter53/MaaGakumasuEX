@@ -119,12 +119,21 @@ class ProduceCardsAuto(CustomAction):
             return
         self._drinks.opening = False
         self._drinks.pending_card = None
+        self._invalidate_experiment(context, "EX 已跳过回合，实验未记录这次状态变化")
         context.run_task("ProduceRecognitionSkipRound")
         self._wait_until_playable(context)
         self._held_hand_check = None
         self._held_selection = None
         self._held_reselections = 0
         self.start_time = time.time()
+
+    @staticmethod
+    def _invalidate_experiment(context, reason):
+        from custom.policy_experiment import current as experiment_session
+
+        experiment = experiment_session(context)
+        if experiment is not None:
+            experiment.invalidate_battle(context, reason)
 
     def _defer_held_card(self, context, name, box, remaining, *, unconfirmed=False):
         """Leave the card selected so a fresh hand scan can select another card.
@@ -196,6 +205,11 @@ class ProduceCardsAuto(CustomAction):
         self._held_reselections = 0
 
         # 开始出牌
+        from custom.policy_experiment import current as experiment_session
+
+        experiment = experiment_session(context)
+        if experiment is not None:
+            experiment.begin_battle(context)
         self._selection_failures = 0
         self.start_time = time.time()
         unusable_confirmations = 0
@@ -286,6 +300,7 @@ class ProduceCardsAuto(CustomAction):
                     shared._save_card_diagnostic(image, "no-playable", diagnostic)
                     logger.warning("连续三帧确认无可用牌，执行跳过回合")
                     self._drinks.opening = False
+                    self._invalidate_experiment(context, "EX 已跳过回合，实验未记录这次状态变化")
                     context.run_task("ProduceRecognitionSkipRound")
                     self._wait_until_playable(context)
                     self.start_time = time.time()
@@ -308,6 +323,7 @@ class ProduceCardsAuto(CustomAction):
                     shared._save_card_diagnostic(image, "no-cards", [])
                     logger.info("连续三帧确认无手牌")
                     self._drinks.opening = False
+                    self._invalidate_experiment(context, "EX 已跳过回合，实验未记录这次状态变化")
                     context.run_task("ProduceRecognitionSkipRound")
                     self._wait_until_playable(context)
                     self.start_time = time.time()
@@ -671,6 +687,11 @@ class ProduceCardsAuto(CustomAction):
             return (*key[:-1], bool(item.get("rule_name")) if needs_identity else False, key[-1])
 
         selected = max(evaluated, key=selection_key)
+        from custom.policy_experiment import current as experiment_session
+
+        experiment = experiment_session(context)
+        if experiment is not None:
+            selected = experiment.choose(context, image, evaluated, selected, kind="battle", remaining=remaining) or selected
         target = combo_target(preset)
         if target and (not selected.get("rule_name") or name_key(selected.get("rule_name")) in (name_key(NATIONAL), name_key(target))):
             # Inspect all detected physical slots, including unusable cards.
@@ -1037,6 +1058,11 @@ class ProduceCardsAuto(CustomAction):
             self.start_time = time.time()
             return True
         self._combo.submitted(name)
+        from custom.policy_experiment import current as experiment_session
+
+        experiment = experiment_session(context)
+        if experiment is not None:
+            experiment.submitted(context, name, original_box)
         self._followup.sync(self._rule_preset())
         self._followup.submitted(name, remaining)
         self._held_selection = None

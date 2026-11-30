@@ -267,6 +267,15 @@ class ProduceChooseRewardAuto(CustomAction):
                 logger.warning("当前奖励牌均在黑名单且已无法除去，按优先级兜底避免卡死")
 
             white = [item for item in allowed if item["name_key"] in whitelist]
+            from custom.policy_experiment import current as experiment_session
+
+            experiment = experiment_session(context)
+            if experiment is not None:
+                ex_pool = white or [item for item in allowed if self._stops_refresh(item)] or allowed
+                baseline = max(ex_pool, key=self._selection_key)
+                chosen = experiment.choose(context, image, allowed, baseline, kind="reward")
+                if chosen is not None:
+                    return self._select(context, chosen, "HIF 实验评分", evaluated)
             if white:
                 selected = max(white, key=self._selection_key)
                 logger.success(f"奖励白名单命中: {selected['name']}，停止刷新并选择")

@@ -1,0 +1,130 @@
+{
+  "repository": "tactfullotto/auto-gakumas",
+  "commit": "370758b72b42d962d90edbbbd83320bf68aba4d0",
+  "files": {
+    "gakumas_library.db": {
+      "sha256": "fb3daf18e396b43baf428355245df13a4712b470fc4fa2210beddfd050f39e2b",
+      "bytes": 4624384
+    },
+    "README.md": {
+      "sha256": "55885a27c2feaa8f6bf60017111dde0740fba9459861bf5518314dbaa52fa625",
+      "bytes": 8564
+    },
+    "demo/requirements.txt": {
+      "sha256": "d24e8cfc22ab92d370a702bbe871a3d9a43f218722ab880516ede1fbceedcf2e",
+      "bytes": 120
+    },
+    "demo/__init__.py": {
+      "sha256": "a04b8d41c14d097b5dd2b2dbe97fc94712a6d01deb2e9ad0b5d76a5ea5a122e7",
+      "bytes": 88
+    },
+    "demo/schemas.py": {
+      "sha256": "6ad6ae94a41b2b87cf3f3466d54111030706463772ce2c0ea8f8356f3e9f87f9",
+      "bytes": 3766
+    },
+    "demo/agent/__init__.py": {
+      "sha256": "c3566e00ca2d57f8a9825bb4844f2d5027fcdfe8efc58f9b51435a0230510641",
+      "bytes": 1113
+    },
+    "demo/agent/local_agent.py": {
+      "sha256": "0886652c019ab7dd7cf007f911bae5f823522fdcc96e82ebad58c27fcf856d67",
+      "bytes": 174259
+    },
+    "demo/agent/client.py": {
+      "sha256": "3b71f548720a67f07da159187da179102b6ff66a2a359bb3751b4e148d29af28",
+      "bytes": 28908
+    },
+    "demo/agent/fallback.py": {
+      "sha256": "41b74d9747e5034e320d11a610602a8ea0bb8ac2dc3072b09b76e1d4f25239b3",
+      "bytes": 22404
+    },
+    "demo/agent/prompts.py": {
+      "sha256": "676c9c041a93369f9734aa2621c9b86e6161cd709660fd0a9fa6060e0297241f",
+      "bytes": 35403
+    },
+    "demo/core/__init__.py": {
+      "sha256": "ed90101124753be9f559bd2b405707b4ad3cf4a69810b08a568f3ba1941e736f",
+      "bytes": 408
+    },
+    "demo/core/db.py": {
+      "sha256": "f999e760a43cf8ca522a8364d4c7e095b276f4458749764fb787924784a5a159",
+      "bytes": 7224
+    },
+    "demo/core/hif_catalog.py": {
+      "sha256": "266c7024b69dce142f53cb954894216660c4b19158e701828047cbe93d7db512",
+      "bytes": 15949
+    },
+    "demo/core/idol_guides.py": {
+      "sha256": "42915d86e0840796562a520813aa37426967d0028c00ffaac92e429a83eda8b8",
+      "bytes": 85539
+    },
+    "demo/core/tracker.py": {
+      "sha256": "a585d9fc2020b60afdeead1a269c25985d92cc4f76b5da398e22430134e2d141",
+      "bytes": 80389
+    },
+    "demo/core/scenarios.py": {
+      "sha256": "d1103bb9ea424f1707647df47a5bedbf1eccf8ea2bad64677b7fa64d79177968",
+      "bytes": 39637
+    },
+    "demo/core/rules.py": {
+      "sha256": "2c4527a75e8e86b8df676bd5f7d76389871a5634d52f13dd4f961cb1b7da2d5e",
+      "bytes": 23549
+    },
+    "demo/core/prompt.py": {
+      "sha256": "dbcd9f897dcaa91486db17166baef36ee70bcd391773cfaf4f98065f3ab6bb79",
+      "bytes": 87213
+    },
+    "demo/sim/__init__.py": {
+      "sha256": "43a46fd141e516d0ecfc866c97875fc14b186bca1beaf7b3ed5f9631e5e84755",
+      "bytes": 1363
+    },
+    "demo/sim/live_battle_planner.py": {
+      "sha256": "5b59c1c86a4d4745eb75908035f0d2777f0bf96edf6faf98cedb62208dbedb6e",
+      "bytes": 149993
+    },
+    "demo/sim/battle_simulator.py": {
+      "sha256": "9e3f94dd273b4306c65c3a11c1971a7ae49b2ee226a25d4643dfb586625d3566",
+      "bytes": 198206
+    },
+    "demo/sim/plan_rules.py": {
+      "sha256": "f341c3a7cf30d292f6d1246be06d9e860824ccb93293531d7ef54d12bd303f30",
+      "bytes": 38798
+    },
+    "demo/sim/ismcts.py": {
+      "sha256": "227dfe083adc9a49a09eadd21fff48c06610a46a0fa90f94da546a2fd56aed48",
+      "bytes": 24843
+    },
+    "demo/sim/maskable_ppo.py": {
+      "sha256": "f031fa42c457393f8213ff2b4c0d1bbdfdd3f400632e6afcf7a49bd23c5b6487",
+      "bytes": 23829
+    },
+    "demo/sim/rl_env.py": {
+      "sha256": "286406086d57aa3e6c4f990842618a780be18766b5355bf9a1ab03ab0172f6f6",
+      "bytes": 42179
+    },
+    "demo/vision/__init__.py": {
+      "sha256": "9f45006a08b2df88191c7435adbd22219ecdc345fb1be787c36d12ef7872474d",
+      "bytes": 1134
+    },
+    "demo/vision/live_adb_recognizer.py": {
+      "sha256": "da4dd4134881475481ca21b20598dc395d0eec95cf6c779bdc66ec533f5de254",
+      "bytes": 406021
+    },
+    "demo/vision/win_ocr.py": {
+      "sha256": "7a8b628bf5d45a6935451f8af182c82cf1661303975136062e65aa58de7ca181",
+      "bytes": 8395
+    },
+    "demo/vision/roi.py": {
+      "sha256": "68afba881456517fa22d8c80d3bd54e5cb30379766a0b560dd3a60daf7805b24",
+      "bytes": 18867
+    },
+    "demo/vision/recognizer.py": {
+      "sha256": "834eaf5a991e9a14a54ff95980d78d5dee984343c3dc3b4048421ba2eebcaa95",
+      "bytes": 18580
+    },
+    "demo/vision/mock_generator.py": {
+      "sha256": "1d1a446fd0554970cf4045a2f655034e7828c439dfe07ecab4c537736b13d92c",
+      "bytes": 32228
+    }
+  }
+}

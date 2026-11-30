@@ -712,6 +712,11 @@ class BattleDrinkSession:
             # input. Two stable observations plus a short settle avoids a lost click.
             time.sleep(0.25)
             context.tasker.controller.post_click(x + w // 2, y + h // 2).wait()
+            from .policy_experiment import current as experiment_session
+
+            experiment = experiment_session(context)
+            if experiment is not None:
+                experiment.invalidate_battle(context, "EX 已提交饮料操作，实验未跟踪其状态变化")
             self.move_source = title or ""
             try:
                 if key == VINEGAR_ID:
