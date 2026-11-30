@@ -106,6 +106,65 @@
       "[JumpBack]Click_1"
     ]
   },
+  "ProduceHIFChooseIdolFlag": {
+    "recognition": {
+      "type": "Custom",
+      "param": {
+        "custom_recognition": "ProduceHIFIdolSelection"
+      }
+    },
+    "action": {
+      "type": "DoNothing",
+      "param": {}
+    },
+    "next": [
+      "[JumpBack]ProduceDisconnectError",
+      "[JumpBack]ProduceDisconnectTitle",
+      "[JumpBack]ProduceDisconnectHome",
+      "ProduceHIFChooseIdol",
+      "[JumpBack]ProduceHIFChooseNextIdol"
+    ]
+  },
+  "ProduceHIFChooseIdol": {
+    "recognition": {
+      "type": "Custom",
+      "param": {
+        "custom_recognition": "ProduceHIFChooseIdolAuto",
+        "custom_recognition_param": {
+          "idol_name": "",
+          "song_name": ""
+        }
+      }
+    },
+    "action": {
+      "type": "Click",
+      "param": {
+        "target": [256, 1060, 200, 64]
+      }
+    },
+    "post_wait_freezes": 200,
+    "next": [
+      "[JumpBack]ProduceDisconnectError",
+      "[JumpBack]ProduceDisconnectTitle",
+      "[JumpBack]ProduceDisconnectHome",
+      "ProduceHIFBeginFlag"
+    ]
+  },
+  "ProduceHIFChooseNextIdol": {
+    "recognition": {
+      "type": "Custom",
+      "param": {
+        "custom_recognition": "ProduceHIFIdolSelection"
+      }
+    },
+    "action": {
+      "type": "Click",
+      "param": {
+        "target": [322, 804, 118, 186]
+      }
+    },
+    "post_wait_freezes": 200
+  },
   "ProduceHIFBeginFlag": {
     "recognition": {
       "type": "Custom",

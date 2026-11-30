@@ -6,7 +6,7 @@ import numpy as np
 
 from .reward_layout import reward_card_row
 from .frame_geometry import reference_frame
-from .ocr_text import match_ocr_label
+from .ocr_text import match_ocr_label, normalize_label
 
 HIF_COURSE_LABEL = r"^(?:(Vo|Da|Vi)\s*[.．・]\s*)?(?:公開)?レッスン$"
 
@@ -104,7 +104,7 @@ def _next_targets(value):
 
 
 def configure_hif_start_routes(context):
-    """Insert HIF's final confirmation after all UI option overrides are merged."""
+    """Connect HIF's saved-memory selection and final confirmation after options."""
     if context is None:
         return False
     entry = context.get_node_data("ProduceEntryFlag")
@@ -113,11 +113,15 @@ def configure_hif_start_routes(context):
     names = _next_targets(entry.get("next", []))
     if not any(str(name).removeprefix("[JumpBack]") == "ProduceEntryHIF" for name in names):
         return False
+    difficulty = context.get_node_data("ProduceChooseDifficulty") or {}
+    skip_idol = "ProduceChooseIdolNext" in _next_targets(difficulty.get("next", []))
     updates = {}
     for name in ("ProduceLoop", "ProduceChooseDifficulty", "ProduceChooseIdolNext"):
         node = context.get_node_data(name) or {}
         next_nodes = _next_targets(node.get("next", []))
         next_nodes = [item for item in next_nodes if item not in ("ProduceHIFBeginFlag", "ProduceHIFResumeFlag")]
+        if name == "ProduceChooseDifficulty":
+            next_nodes = ["ProduceHIFChooseIdolFlag" if item == "ProduceChooseIdolFlag" else item for item in next_nodes]
         # Preserve network recovery first, then recognize this exact HIF page.
         index = 0
         while index < len(next_nodes) and "ProduceDisconnect" in next_nodes[index]:
@@ -125,16 +129,48 @@ def configure_hif_start_routes(context):
         next_nodes.insert(index, "ProduceHIFBeginFlag")
         if name == "ProduceLoop":
             next_nodes.insert(index + 1, "ProduceHIFResumeFlag")
+            next_nodes = [item for item in next_nodes if item != "ProduceHIFChooseIdolFlag"]
+            next_nodes.insert(index + 2, "ProduceHIFChooseIdolFlag")
         if name == "ProduceLoop" and "ProduceHomeFlag" in next_nodes and "ProduceSkipPreparation" in next_nodes:
             # A resume option must not send a known home screen into cultivation.
             next_nodes.remove("ProduceHomeFlag")
             next_nodes.insert(next_nodes.index("ProduceSkipPreparation"), "ProduceHomeFlag")
         updates[name] = {"next": next_nodes}
+    recovery = ["[JumpBack]ProduceDisconnectError", "[JumpBack]ProduceDisconnectTitle", "[JumpBack]ProduceDisconnectHome"]
+    updates["ProduceHIFChooseIdolFlag"] = {
+        "next": recovery + (["ProduceChooseIdolNext"] if skip_idol else ["ProduceHIFChooseIdol", "[JumpBack]ProduceHIFChooseNextIdol"])
+    }
+    # The user's selected idol/custom song has already been merged into the
+    # ordinary node. Copy its parameters, without changing that node or its
+    # recognition layout for 初/NIA/HIF qualifiers.
+    idol = context.get_node_data("ProduceChooseIdol") or {}
+    params = idol.get("recognition", {}).get("param", {}).get("custom_recognition_param")
+    if params is not None:
+        updates["ProduceHIFChooseIdol"] = {"recognition": {"param": {"custom_recognition_param": params}}}
     for name in ("ProduceUseItem", "ProduceLauncher"):
         updates[name] = {"recognition": {"type": "Custom", "param": {"custom_recognition": "ProduceHIFStart"}}}
     updates["ProduceLauncher"]["post_delay"] = 1500
     context.override_pipeline(updates)
     return True
+
+
+def read_hif_idol_selection(context, image):
+    """The main-event idol page has a qualifier-memory panel, not support setup."""
+    if not reference_frame(image):
+        return None
+    for roi, expected, labels in (
+        ([0, 20, 225, 60], ["アイドル選択"], {"1アイドル選択", "アイドル選択"}),
+        ([410, 210, 290, 40], ["選抜試験メモリー"], {"選抜試験メモリー"}),
+    ):
+        detail = context.run_recognition(
+            "ProduceRecognitionPoint", image,
+            pipeline_override={"ProduceRecognitionPoint": {"recognition": "OCR", "roi": roi, "expected": expected}},
+        )
+        if not (detail and detail.hit):
+            return None
+        if not any(normalize_label(row.text) in labels for row in detail.filtered_results or []):
+            return None
+    return [0, 20, 225, 60]
 
 
 def read_hif_start(context, image):

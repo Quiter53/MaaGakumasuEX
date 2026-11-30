@@ -36,6 +36,15 @@ class ProduceHIFStart(CustomRecognition):
         return CustomRecognition.AnalyzeResult(box=box, detail={"stage": "start_confirmation"}) if box else None
 
 
+@AgentServer.custom_recognition("ProduceHIFIdolSelection")
+class ProduceHIFIdolSelection(CustomRecognition):
+    def analyze(self, context, argv):
+        from ..hif import read_hif_idol_selection
+
+        box = read_hif_idol_selection(context, argv.image)
+        return CustomRecognition.AnalyzeResult(box=box, detail={"stage": "hif_idol_selection"}) if box else None
+
+
 @AgentServer.custom_recognition("ProduceHIFChoices")
 class ProduceHIFChoices(CustomRecognition):
     def analyze(self, context, argv):
