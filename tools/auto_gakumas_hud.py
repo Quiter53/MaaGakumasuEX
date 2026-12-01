@@ -151,23 +151,20 @@ def player_score_roi(rgb):
         left, right = left_group[-1], right_group[0]
         if not 110 <= right - left <= 145:
             continue
-        # Score glyphs overlap the lower border. Check its actual corner,
-        # not the 20-pixel segment that a four-digit score can partially cover.
+        # The rank label covers the left of the top edge, but its right
+        # corner is exposed. Anchor here first: a white score digit can look
+        # like a lower corner and shift the crop upward, truncating the score.
+        top = np.all(rgb[:30, right-28:right-4, :3] >= 230, axis=2).mean(axis=1)
+        top_rows = np.flatnonzero(top >= .90)
+        if top_rows.size:
+            choices.append((max(0, left-1), int(top_rows[-1])+112, right-left+6, 48))
+            continue
+        # When the top is hidden, require the actual bottom-right corner.
         bottom = np.all(rgb[145:170, right-8:right+2, :3] >= 230, axis=2).mean(axis=1)
         rows = np.flatnonzero(bottom >= .90)
         if rows.size:
             y = 145 + int(rows[-1])
             choices.append((max(0, left-1), y-44, right-left+6, 48))
-        else:
-            # Five-digit scores can cover the entire lower corner. The top
-            # edge remains above the portrait; pair it with the two measured
-            # vertical sides instead of requiring an edge behind score ink.
-            # The rank label overlays the left part of the top edge (3rd is
-            # wider than 1st). The right corner stays exposed in every rank.
-            top = np.all(rgb[:30, right-28:right-4, :3] >= 230, axis=2).mean(axis=1)
-            top_rows = np.flatnonzero(top >= .90)
-            if top_rows.size:
-                choices.append((max(0, left-1), int(top_rows[-1])+112, right-left+6, 48))
     return choices[0] if len(choices) == 1 else None
 
 
