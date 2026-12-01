@@ -1,7 +1,7 @@
 """Current hand effects must not silently rewrite owned-card identity."""
+import sys
 import copy
 import json
-import sys
 from pathlib import Path
 
 import pytest
@@ -16,6 +16,13 @@ def test_exam_wording_preserves_start_trigger_and_battle_upgrade_duration():
     assert description_text('手札をすべて試験・ステージ中強化') == description_text('手札をすべてレッスン中強化')
     assert description_text('試験・ステージ終了時手札に入る') != description_text('レッスン開始時手札に入る')
     assert description_text('手札をすべてこのターン中強化') != description_text('手札をすべてレッスン中強化')
+
+
+def test_increase_spelling_does_not_change_numbers_or_effect_direction():
+    from auto_gakumas_effective_cards import description_text
+    assert description_text('好印象増加量增加+50%（5ターン）') == description_text('好印象増加量増加+50%（5ターン）')
+    assert description_text('増加+50%') != description_text('増加+60%')
+    assert description_text('増加+50%') != description_text('減少+50%')
 
 
 def row():

@@ -25,7 +25,7 @@ def main():
     from auto_gakumas_frames import MaaOCR
     from auto_gakumas_worker import load_upstream
     from auto_gakumas_snapshot import battle_snapshot
-    from auto_gakumas_inventory import compact, build_inventory
+    from auto_gakumas_inventory import compact, exact_card, build_inventory
     ocr_reader = MaaOCR(ROOT / 'assets/resource/base')
     api = load_upstream(args.source)
     db = api.DB(str(args.source / 'gakumas_library.db'))
@@ -228,6 +228,10 @@ def main():
         'Vo', 'Da', 'Vo', 'Vo', 'Vo', 'Vi', 'Da', 'Vi', 'Da', 'Vi', 'Da', 'Vo']
     checks.append('round2_22_cards_customization_and_all_12_turns_reocr')
     from auto_gakumas_effective_cards import resolve_detail_frame
+    star = exact_card(db, '星屑センセーション+')
+    star_pixels = np.asarray(Image.open(args.fixtures / 'stardust-increase-variant.png').convert('RGB'))
+    resolved, overlay = resolve_detail_frame(db, [star['id']], ocr_reader, star_pixels)
+    assert resolved['id'] == star['id'] and overlay is None
     detail_pixels = np.array(Image.open(args.fixtures / 'custom106-current-effect.png').convert('RGB'))
     row, effect = resolve_detail_frame(db, result['deck_ids'], ocr_reader, detail_pixels, card_box=[50, 884, 187, 249])
     assert row['id'] == 778 and effect['observed_cost'] == 5

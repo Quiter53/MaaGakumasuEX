@@ -6,10 +6,10 @@ an otherwise identical description can be applied by this adapter.
 """
 from __future__ import annotations
 
-import copy
-import dataclasses
-import json
 import re
+import copy
+import json
+import dataclasses
 import unicodedata
 
 
@@ -25,6 +25,9 @@ def compact(text):
 def description_text(text):
     # Lessons call the same score effect パラメータ; exams label it スコア.
     text = compact(text).replace('パラメータ', 'スコア')
+    # The Japanese OCR model also emits the Chinese form of 増 in 増加.
+    # This spelling normalization changes neither the effect nor its numbers.
+    text = text.replace('增加', '増加')
     # The same card uses exam/stage wording in battle and lesson wording in
     # the catalog. Normalize the event name, preserving its timing/effect.
     text = text.replace('試験ステージ開始時', 'レッスン開始時')
@@ -284,7 +287,7 @@ def resolve_detail(db, owned_ids, lines):
             continue
         resolved.append((len(edits), template, parsed, edits))
     if not resolved:
-        raise EffectiveCardError('Current card effects cannot be represented by the catalog')
+        raise EffectiveCardError(f'未能核对「{title}」的当前效果')
     _, template, parsed, edits = min(resolved, key=lambda item: item[0])
     if exact_title and not edits:
         return original, None
