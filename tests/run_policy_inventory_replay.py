@@ -136,6 +136,27 @@ def main():
                         assert not ProduceHIFPolicyNextRound().run(proxy, None)
                     assert len(calls) == len(clicks) == 2
                 checks.append('observed_standings_reset_round_without_reward_page; negatives_do_not_reset_or_click')
+                from custom.policy_profile import PolicyProfileReader
+                opened = pixels(args.fixtures / 'first-battle-menu-open.png')
+                closed = pixels(args.fixtures / 'first-battle-menu-closed.png')
+                non_target = pixels(args.fixtures / 'home-negative.png')
+                for frames, expected_clicks, succeeds in [
+                        ([closed]*6 + [opened], 2, True), ([opened], 0, True),
+                        ([pixels(args.fixtures / 'notebook-closing.png')]*5 + [closed]*5 + [opened], 1, True),
+                        ([non_target]*40, 0, False)]:
+                    sequence = iter(frames)
+                    reader = PolicyProfileReader(proxy, args.output.parent / 'menu-replay')
+                    reader.capture = lambda: next(sequence)
+                    before_clicks = len(clicks)
+                    with patch('custom.policy_profile.time.sleep'):
+                        try:
+                            reader.open_battle_menu()
+                            assert succeeds
+                        except InterruptedError:
+                            assert not succeeds
+                    assert len(clicks)-before_clicks == expected_clicks
+                checks.append('battle_menu_real_frames_ignored_click_retry_open_panel_and_negative')
+
                 from auto_gakumas_inventory import profile_state, schedule_state
                 joined_profile = {'frame_path': str(args.fixtures / 'profile-rank-number-joined.png')}
                 joined_profile['lines'] = read(joined_profile, [175, 250, 520, 255])
@@ -195,7 +216,7 @@ def main():
     ocr_reader.resource.register_custom_action('ReplayPolicyInventory', Replay())
     job = ocr_reader.tasker.post_task('ReplayPolicyInventory', {'ReplayPolicyInventory': {
         'recognition': 'DirectHit', 'action': 'Custom', 'custom_action': 'ReplayPolicyInventory'}}).wait()
-    assert job.succeeded and not errors and len(checks) == 6, errors or checks
+    assert job.succeeded and not errors and len(checks) == 7, errors or checks
     loadout = build_inventory(api, db, documents['inventory'], documents['profile'])
     worker = SimpleNamespace(db=db, loadout=loadout, _frame_reader=SimpleNamespace(ocr=ocr_reader))
     result = battle_snapshot(worker, loadout, documents['battle'])

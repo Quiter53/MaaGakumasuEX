@@ -47,6 +47,21 @@ class PolicyProfileReader:
         x, y, w, h = rows[0].box
         self.controller.post_click(x+w//2, y+h//2).wait()
 
+    def open_battle_menu(self):
+        """Confirm the menu transition; the battle intro can ignore input."""
+        from .owned_deck import bag_box
+
+        for attempt in range(40):
+            frame = self.capture()
+            if ocr(self.context, frame, [220, 985, 120, 60], ['P手帳']):
+                return
+            # An open menu blurs the battle HUD. Only retry while the actual
+            # closed battle controls are visible, never toggle an open panel.
+            if attempt % 5 == 0 and battle_ready(self.context, frame) and bag_box(self.context, frame) is not None:
+                self.controller.post_click(652, 1200).wait()
+            time.sleep(.2)
+        raise InterruptedError('战斗菜单未打开')
+
     def settle_panel(self, roi=(25, 190, 665, 910)):
         x, y, w, h = roi
         previous, stable = None, 0
@@ -73,8 +88,7 @@ class PolicyProfileReader:
         frame = self.capture()
         battle = battle_ready(self.context, frame)
         if battle:
-            self.controller.post_click(652, 1200).wait()
-            self.wait([220, 985, 120, 60], 'P手帳')
+            self.open_battle_menu()
             self.settle_panel((35, 900, 650, 240))
             self.click_text([220, 985, 120, 60], 'P手帳')
         else:
