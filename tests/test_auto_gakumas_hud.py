@@ -103,6 +103,7 @@ def actual_replay(tmp_path_factory):
     ("fixtures/hif-selection-route/selection3-exam1-final-ready.png", (9, 7, 0)),
     ("fixtures/hif-policy-frame/hiro125-first-turn.png", (7, 13, 0)),
     ("fixtures/hif-main-inventory/stamina-stage-glyph.png", (9, 13, 0)),
+    ("fixtures/hif-main-inventory/rank-three-score-overlap.png", (42, 64, 13527)),
 ])
 def test_actual_exam_numbers(actual_replay, relative, expected):
     result = actual_replay[relative]
@@ -165,7 +166,8 @@ if __name__ == '__main__':
     cases.append('fixtures/hif-selection-route/exam2-extra-turn.png')
     cases.append('fixtures/hif-selection-route/exam2-five-digit-score.png')
     cases.extend('fixtures/hif-main-inventory/' + name for name in
-                 ('turn8-rim-pointer.png', 'portrait-stage-light.png', 'stamina-stage-glyph.png'))
+                 ('turn8-rim-pointer.png', 'portrait-stage-light.png', 'stamina-stage-glyph.png',
+                  'rank-three-score-overlap.png'))
     cases.append('fixtures/hif-selection-route/selection3-exam1-final-ready.png')
     cases.extend('fixtures/hif-selection-route/' + name for name in
                  ('selection3-exam1-after-tea.png', 'selection3-exam1-after-smile.png'))

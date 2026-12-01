@@ -161,7 +161,9 @@ def player_score_roi(rgb):
             # Five-digit scores can cover the entire lower corner. The top
             # edge remains above the portrait; pair it with the two measured
             # vertical sides instead of requiring an edge behind score ink.
-            top = np.all(rgb[:30, left+4:right-4, :3] >= 230, axis=2).mean(axis=1)
+            # The rank label overlays the left part of the top edge (3rd is
+            # wider than 1st). The right corner stays exposed in every rank.
+            top = np.all(rgb[:30, right-28:right-4, :3] >= 230, axis=2).mean(axis=1)
             top_rows = np.flatnonzero(top >= .90)
             if top_rows.size:
                 choices.append((max(0, left-1), int(top_rows[-1])+112, right-left+6, 48))
