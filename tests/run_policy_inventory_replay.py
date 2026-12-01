@@ -232,6 +232,11 @@ def main():
     star_pixels = np.asarray(Image.open(args.fixtures / 'stardust-increase-variant.png').convert('RGB'))
     resolved, overlay = resolve_detail_frame(db, [star['id']], ocr_reader, star_pixels)
     assert resolved['id'] == star['id'] and overlay is None
+    heart = exact_card(db, '心が跳ねるままに+')
+    heart_pixels = np.asarray(Image.open(args.fixtures / 'heart-cost-spelling.png').convert('RGB'))
+    resolved, overlay = resolve_detail_frame(db, [heart['id']], ocr_reader, heart_pixels)
+    assert resolved['id'] == heart['id'] and overlay is None
+    checks.append('real_effect_cost_spelling_preserves_card_and_numbers')
     detail_pixels = np.array(Image.open(args.fixtures / 'custom106-current-effect.png').convert('RGB'))
     row, effect = resolve_detail_frame(db, result['deck_ids'], ocr_reader, detail_pixels, card_box=[50, 884, 187, 249])
     assert row['id'] == 778 and effect['observed_cost'] == 5

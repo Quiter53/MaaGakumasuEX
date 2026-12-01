@@ -27,7 +27,7 @@ def description_text(text):
     text = compact(text).replace('パラメータ', 'スコア')
     # The Japanese OCR model also emits the Chinese form of 増 in 増加.
     # This spelling normalization changes neither the effect nor its numbers.
-    text = text.replace('增加', '増加')
+    text = text.replace('增加', '増加').replace('消费', '消費')
     # The same card uses exam/stage wording in battle and lesson wording in
     # the catalog. Normalize the event name, preserving its timing/effect.
     text = text.replace('試験ステージ開始時', 'レッスン開始時')

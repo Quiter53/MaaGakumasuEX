@@ -156,3 +156,13 @@ def test_score_ratio_edit_preserves_its_hp_condition():
     with pytest.raises(EffectiveCardError):
         reconcile_description(original, '体力が80%の場合、好印象の360%分スコア上昇')
 
+
+def test_simplified_cost_spelling_preserves_cost_value():
+    original = {'description': 'やる気消費2\n好印象+1',
+                'parsed_effects_json': json.dumps({'cost': [], 'actions': []})}
+    parsed, edits = reconcile_description(original, 'やる気消费2好印象+1')
+    assert parsed == {'cost': [], 'actions': []} and edits == []
+    for text in ('やる気消费3好印象+1', '体力消费2好印象+1'):
+        with pytest.raises(EffectiveCardError):
+            reconcile_description(original, text)
+
