@@ -86,11 +86,12 @@ def main():
                     checks.append(name)
                 checks.append('all_panels_reocr')
                 from auto_gakumas_inventory import exact_card, customization_levels
-                owned_record = {'source': 'owned_effect', 'frame_path': str(args.fixtures / 'owned-custom106-icon-zero.png')}
-                for key, roi in (('lines', [185, 155, 510, 235]), ('count', [91, 210, 35, 35]), ('cost', [630, 105, 65, 50])):
-                    owned_record[key] = read(owned_record, roi)
                 row = exact_card(db, 'びしっとキメ顔+')
-                assert customization_levels(db, row, owned_record)['levels'] == {'106': 1}
+                for name in ('owned-custom106-icon-zero.png', 'custom106-turn-word.png'):
+                    owned_record = {'source': 'owned_effect', 'frame_path': str(args.fixtures / name)}
+                    for key, roi in (('lines', [185, 155, 510, 235]), ('count', [91, 210, 35, 35]), ('cost', [630, 105, 65, 50])):
+                        owned_record[key] = read(owned_record, roi)
+                    assert customization_levels(db, row, owned_record)['levels'] == {'106': 1}
                 wrong_count = copy.deepcopy(owned_record)
                 wrong_count['count'][0]['text'] = '2'
                 try:
@@ -156,6 +157,16 @@ def main():
                             assert not succeeds
                     assert len(clicks)-before_clicks == expected_clicks
                 checks.append('battle_menu_real_frames_ignored_click_retry_open_panel_and_negative')
+                from custom.owned_deck import RowCounts
+                from custom.policy_inventory import merge_inventory_page
+                grid = pixels(args.fixtures / 'inventory-toggle-occluded-row.png')
+                rows = page_rows(context, grid, read_names=False, allow_sections=True)
+                rows = [row for row in rows if max(c['box'][1]+c['box'][3] for c in row) <= 990]
+                assert list(map(len, rows)) == [3, 4, 3]
+                tracker, kept = merge_inventory_page(RowCounts(19, {'__complete_deck__'}), rows)
+                assert tracker.valid and list(map(len, kept)) == [3, 4]
+                assert min(c['box'][1] for c in kept[-1])-418 == 264
+                checks.append('real_toggle_occlusion_defers_partial_row_and_keeps_full_overlap')
 
                 from auto_gakumas_inventory import profile_state, schedule_state
                 joined_profile = {'frame_path': str(args.fixtures / 'profile-rank-number-joined.png')}
@@ -216,7 +227,7 @@ def main():
     ocr_reader.resource.register_custom_action('ReplayPolicyInventory', Replay())
     job = ocr_reader.tasker.post_task('ReplayPolicyInventory', {'ReplayPolicyInventory': {
         'recognition': 'DirectHit', 'action': 'Custom', 'custom_action': 'ReplayPolicyInventory'}}).wait()
-    assert job.succeeded and not errors and len(checks) == 7, errors or checks
+    assert job.succeeded and not errors and len(checks) == 8, errors or checks
     loadout = build_inventory(api, db, documents['inventory'], documents['profile'])
     worker = SimpleNamespace(db=db, loadout=loadout, _frame_reader=SimpleNamespace(ocr=ocr_reader))
     result = battle_snapshot(worker, loadout, documents['battle'])

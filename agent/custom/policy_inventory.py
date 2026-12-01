@@ -1,4 +1,5 @@
 """Collect the complete live owned deck for external policy scoring."""
+import copy
 import time
 import unicodedata
 from pathlib import Path
@@ -9,6 +10,31 @@ from PIL import Image
 from .shop import ocr
 from .removal import selected_card_box_matches
 from .owned_deck import RowCounts, OwnedDeckReader, same_page, drawer_info
+
+
+def merge_inventory_page(tracker, rows):
+    """Defer a bottom row hidden by the layout button until its edges are visible.
+
+    A genuine final short row is accepted only when the observed total proves
+    completion. Otherwise retain the preceding complete row for the next swipe.
+    """
+    candidate = copy.copy(tracker)
+    candidate.rows = [[dict(cell) for cell in row] for row in tracker.rows]
+    candidate.lower = tracker.lower.copy()
+    candidate.add(rows)
+    if '__complete_deck__' in candidate.result():
+        return candidate, rows
+    if rows and len(rows[-1]) < 4:
+        bottom = max(cell['box'][1] + cell['box'][3] for cell in rows[-1])
+        top = min(cell['box'][1] for cell in rows[-1])
+        # The fourth column's lower/right frame intersects the fixed toggle.
+        if top < 1000 and bottom > 935:
+            rows = rows[:-1]
+            candidate = copy.copy(tracker)
+            candidate.rows = [[dict(cell) for cell in row] for row in tracker.rows]
+            candidate.lower = tracker.lower.copy()
+            candidate.add(rows)
+    return candidate, rows
 
 
 class PolicyInventoryReader(OwnedDeckReader):
@@ -144,7 +170,8 @@ class PolicyInventoryReader(OwnedDeckReader):
             image, total, rows = current
             if total != tracker.total:
                 raise InterruptedError('读取期间持牌数量发生变化')
-            tracker.add(self.resolve_unknowns(image, rows))
+            tracker, read_rows = merge_inventory_page(tracker, self.resolve_unknowns(image, rows))
+            self._scroll_rows = read_rows
             if not tracker.valid:
                 raise InterruptedError('持有卡滚动重叠未确认')
             if '__complete_deck__' in tracker.result():

@@ -166,3 +166,11 @@ def test_simplified_cost_spelling_preserves_cost_value():
         with pytest.raises(EffectiveCardError):
             reconcile_description(original, text)
 
+
+def test_turn_word_confusable_preserves_duration():
+    original = {'description': '好印象強化+200%（4ターン）',
+                'parsed_effects_json': json.dumps({'actions': []})}
+    assert reconcile_description(original, '好印象強化+200%（4夕ーン）') == ({'actions': []}, [])
+    with pytest.raises(EffectiveCardError):
+        reconcile_description(original, '好印象強化+200%（3夕ーン）')
+
