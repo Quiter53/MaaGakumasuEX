@@ -107,6 +107,35 @@ def main():
                 for name in ('home-negative.png', 'portrait-stage-light.png', 'custom106-current-effect.png'):
                     assert read_hif_round_result(context, pixels(args.fixtures / name)) is None, name
                 checks.append('round_result_resume_positive_and_three_negative_pages')
+                from custom.policy_experiment import ExperimentSession
+                from custom.produce.policy_preparation import ProduceHIFPolicyRoundEnd, ProduceHIFPolicyNextRound
+                calls, clicks = [], []
+                def request(op, payload, stopped):
+                    calls.append(op)
+                    return {'ok': True, 'result': {}}
+                session = ExperimentSession({'mode': 'apply', 'automatic_state': True},
+                    args.output.parent / 'round-boundary', SimpleNamespace(request=request))
+                holder = {}
+                def click(x, y):
+                    clicks.append((x, y))
+                    return SimpleNamespace(wait=lambda: SimpleNamespace(succeeded=True))
+                proxy = SimpleNamespace(run_recognition=context.run_recognition, tasker=SimpleNamespace(stopping=False,
+                    controller=SimpleNamespace(post_screencap=lambda: SimpleNamespace(
+                        wait=lambda: SimpleNamespace(get=lambda: holder['image'])), post_click=click)))
+                with patch('custom.produce.policy_preparation.current', return_value=session):
+                    for name in ('round1-result.png', 'round1-result-155420.png'):
+                        holder['image'] = pixels(args.fixtures / name)
+                        session.battle_prepared = True
+                        assert ProduceHIFPolicyRoundEnd().analyze(proxy, SimpleNamespace(image=holder['image']))
+                        assert ProduceHIFPolicyNextRound().run(proxy, None)
+                        assert not session.battle_prepared and session.inventory_dirty
+                    assert calls == ['reset_battle', 'reset_battle'] and len(clicks) == 2
+                    for name in ('home-negative.png', 'portrait-stage-light.png', 'custom106-current-effect.png'):
+                        holder['image'] = pixels(args.fixtures / name)
+                        assert ProduceHIFPolicyRoundEnd().analyze(proxy, SimpleNamespace(image=holder['image'])) is None
+                        assert not ProduceHIFPolicyNextRound().run(proxy, None)
+                    assert len(calls) == len(clicks) == 2
+                checks.append('observed_standings_reset_round_without_reward_page; negatives_do_not_reset_or_click')
                 from auto_gakumas_inventory import profile_state, schedule_state
                 joined_profile = {'frame_path': str(args.fixtures / 'profile-rank-number-joined.png')}
                 joined_profile['lines'] = read(joined_profile, [175, 250, 520, 255])
@@ -163,7 +192,7 @@ def main():
     ocr_reader.resource.register_custom_action('ReplayPolicyInventory', Replay())
     job = ocr_reader.tasker.post_task('ReplayPolicyInventory', {'ReplayPolicyInventory': {
         'recognition': 'DirectHit', 'action': 'Custom', 'custom_action': 'ReplayPolicyInventory'}}).wait()
-    assert job.succeeded and not errors and len(checks) == 5, errors or checks
+    assert job.succeeded and not errors and len(checks) == 6, errors or checks
     loadout = build_inventory(api, db, documents['inventory'], documents['profile'])
     worker = SimpleNamespace(db=db, loadout=loadout, _frame_reader=SimpleNamespace(ocr=ocr_reader))
     result = battle_snapshot(worker, loadout, documents['battle'])

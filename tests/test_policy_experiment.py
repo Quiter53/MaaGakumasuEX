@@ -35,6 +35,25 @@ def context():
     return NS(tasker=NS(stopping=False))
 
 
+def test_standings_clear_round_before_the_next_battle_without_a_reward(tmp_path):
+    worker = Worker()
+    session = policy.ExperimentSession({'mode': 'apply', 'continuous': True, 'automatic_state': True}, tmp_path, worker)
+    session.battle_prepared = True
+    session.last_battle = {'decision_id': 'old'}
+    assert session.finish_round(context())
+    assert worker.requests == [('reset_battle', {})]
+    assert not session.battle_prepared and session.last_battle is None and session.inventory_dirty
+    session.prepare_inventory = Mock(return_value=True)
+    with patch('custom.policy_battle.PolicyBattleReader') as reader:
+        reader.return_value.read.return_value = {'complete': True}
+        ctx = context()
+        ctx.tasker.controller = Mock()
+        ctx.tasker.controller.post_screencap.return_value.wait.return_value.get.return_value = np.zeros((1280, 720, 3), np.uint8)
+        session.begin_battle(ctx)
+    session.prepare_inventory.assert_called_once_with(ctx, battle=True)
+    assert [op for op, _ in worker.requests] == ['reset_battle', 'battle_setup', 'frame_observe']
+
+
 def candidates():
     return [dict(name="high-rarity", rule_name="high-rarity", box=[30, 850, 150, 200]),
             dict(name="synergy", rule_name="synergy", box=[200, 850, 150, 200])]

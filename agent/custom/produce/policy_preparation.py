@@ -41,3 +41,28 @@ class ProduceHIFPreparePolicy(CustomAction):
     def run(self, context, argv):
         session = current(context)
         return bool(session and session.prepare_inventory(context))
+
+
+@AgentServer.custom_recognition('ProduceHIFPolicyRoundEnd')
+class ProduceHIFPolicyRoundEnd(CustomRecognition):
+    def analyze(self, context, argv):
+        from ..hif import read_hif_round_result
+        session = current(context)
+        if session and session.config.get('automatic_state'):
+            box = read_hif_round_result(context, argv.image)
+            if box:
+                return CustomRecognition.AnalyzeResult(box=box, detail='hif_standings')
+        return None
+
+
+@AgentServer.custom_action('ProduceHIFPolicyNextRound')
+class ProduceHIFPolicyNextRound(CustomAction):
+    def run(self, context, argv):
+        from ..hif import read_hif_round_result
+        session = current(context)
+        controller = context.tasker.controller
+        box = read_hif_round_result(context, controller.post_screencap().wait().get())
+        if not box or not session or not session.finish_round(context):
+            return False
+        x, y, width, height = box
+        return bool(controller.post_click(x+width//2, y+height//2).wait().succeeded)

@@ -312,6 +312,22 @@ class ExperimentSession:
             return
         self._call(context, "reset_battle", {})
 
+    def finish_round(self, context):
+        """Called only after the HIF standings page has been observed."""
+        reply = self._call(context, 'reset_battle', {})
+        if not reply or not reply.get('ok'):
+            self.stop(context, (reply or {}).get('error', {}).get('message', '本战结算状态未确认'))
+            return False
+        self.last_battle = None
+        self.battle_prepared = False
+        self.battle_decided = False
+        self.battle_invalid_reason = None
+        self.waiting_for_observation = False
+        self.observation_wait_started = None
+        self.inventory_dirty = True
+        self._record({'op': 'round_finished', 'source': 'hif_standings'})
+        return True
+
     def invalidate_battle(self, context, reason):
         self.discard_pending(context)
         if self.continuous:

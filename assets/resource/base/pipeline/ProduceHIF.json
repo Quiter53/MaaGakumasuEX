@@ -83,6 +83,11 @@
     "recognition": { "type": "Custom", "param": { "custom_recognition": "ProduceHIFPolicyPreparation" } },
     "action": { "type": "Custom", "param": { "custom_action": "ProduceHIFPreparePolicy" } }
   },
+  "ProduceHIFPolicyRoundEnd": {
+    "recognition": { "type": "Custom", "param": { "custom_recognition": "ProduceHIFPolicyRoundEnd" } },
+    "action": { "type": "Custom", "param": { "custom_action": "ProduceHIFPolicyNextRound" } },
+    "post_delay": 500
+  },
   "ProduceEntryHIF": {
     "recognition": {
       "type": "DirectHit",
@@ -98,6 +103,7 @@
       "[JumpBack]ProduceDisconnectError",
       "[JumpBack]ProduceDisconnectTitle",
       "[JumpBack]ProduceDisconnectHome",
+      "[JumpBack]ProduceHIFPolicyRoundEnd",
       "ProduceMemoryFlag",
       "[JumpBack]ProduceKeepDrinkFlag",
       "[JumpBack]ProduceChooseDrinkFastFlag",
