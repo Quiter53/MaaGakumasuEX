@@ -2,6 +2,7 @@
 
 import time
 
+import numpy as np
 from maa.custom_action import CustomAction
 from maa.agent.agent_server import AgentServer
 
@@ -33,6 +34,19 @@ def filter_avatar(context, image, idol_name):
     return list(rows[0].box) if len(rows) == 1 else None
 
 
+def avatar_selected(image, box):
+    """The orange ring belongs to the matched avatar, outside its face."""
+    x, y, w, h = box
+    cx, cy = int(x+w/2), int(y+h/2)
+    patch = image[cy-40:cy+40, cx-40:cx+40, :3].astype('int16')
+    if patch.shape[:2] != (80, 80):
+        return False
+    b, g, r = (patch[:, :, i] for i in range(3))
+    yy, xx = np.ogrid[-40:40, -40:40]
+    ring = (xx*xx+yy*yy >= 28*28) & (xx*xx+yy*yy <= 39*39)
+    return int(((r > 240) & (g > 120) & (g < 205) & (b < 115) & ring).sum()) >= 350
+
+
 @AgentServer.custom_action('ProduceHIFFilterIdolAuto')
 class ProduceHIFFilterIdolAuto(CustomAction):
     def __init__(self):
@@ -48,9 +62,14 @@ class ProduceHIFFilterIdolAuto(CustomAction):
             return True
         controller = context.tasker.controller
         image = controller.post_screencap().wait().get()
-        if idol not in IDOL_FILTERS or read_hif_idol_selection(context, image) is None:
+        if idol not in IDOL_FILTERS:
             return False
-        controller.post_click(270, 747).wait()
+        # A stopped task may leave this popup open. Its ALL button and the
+        # target face establish that state without reopening it.
+        if filter_avatar(context, image, idol) is None:
+            if read_hif_idol_selection(context, image) is None:
+                return False
+            controller.post_click(270, 747).wait()
         for _ in range(12):
             if context.tasker.stopping:
                 return False
@@ -59,7 +78,10 @@ class ProduceHIFFilterIdolAuto(CustomAction):
             box = filter_avatar(context, image, idol)
             if box:
                 x, y, w, h = box
-                controller.post_click(x + w // 2, y + h // 2).wait()
+                if avatar_selected(image, box):
+                    controller.post_click(270, 747).wait()
+                else:
+                    controller.post_click(x + w // 2, y + h // 2).wait()
                 break
         else:
             return False
