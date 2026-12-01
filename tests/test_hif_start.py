@@ -26,6 +26,21 @@ class HIFStartTest(unittest.TestCase):
         context.run_recognition.side_effect = [result("開始確認"), result(box=(265, 650, 200, 35))]
         self.assertIsNone(read_hif_start(context, None))
 
+    def test_qualifier_continuation_button_starts_main_event_only_as_exact_title(self):
+        context = Mock()
+        context.run_recognition.side_effect = [result("開始確認"), result("H.I.F本戦へ")]
+        self.assertEqual([265, 1060, 200, 35], read_hif_start(context, None))
+        context.run_recognition.side_effect = [result("開始確認"), result("H.I.F本戦への説明")]
+        self.assertIsNone(read_hif_start(context, None))
+
+    def test_qualifier_end_routes_through_home_and_existing_count_limit(self):
+        base = json.loads((ROOT / 'assets/resource/base/pipeline/Produce.json').read_text('utf-8'))
+        hif = json.loads((ROOT / 'assets/resource/base/pipeline/ProduceHIF.json').read_text('utf-8'))
+        for name in ('ProduceLoop', 'ProduceEntry', 'ProduceFinished'):
+            self.assertIn('ProduceHIFSelectionComplete', base[name]['next'])
+        self.assertEqual('ProduceBackHome', hif['ProduceHIFSelectionComplete']['next'][-1])
+        self.assertEqual(['ProduceLoop', 'ProduceComplete'], base['ProduceBackHome']['next'][-2:])
+
     def test_hif_routes_survive_skip_idol_and_preserve_item_settings(self):
         nodes = {
             "ProduceEntryFlag": {"next": "ProduceEntryHIF"},

@@ -200,12 +200,22 @@ class ProduceChooseRewardAuto(CustomAction):
         lists = shared._load_card_lists()
         blacklist = set(lists["blacklist"]["cards"]) if lists["blacklist"]["enabled"] else set()
         whitelist = set(lists["whitelist"]["cards"]) if lists["whitelist"]["enabled"] else set()
-        logger.success(f"奖励牌策略: 黑名单={len(blacklist)} 白名单={len(whitelist)}；先除去黑名单，再以白名单/再动/SSR决定是否停止刷新")
+        from custom.policy_experiment import current as experiment_session
+
+        experiment = experiment_session(context)
+        if getattr(experiment, "controls_cards", False) is True:
+            blacklist, whitelist = set(), set()
+            logger.info("奖励牌策略：auto-gakumas")
+        else:
+            logger.success(f"奖励牌策略: 黑名单={len(blacklist)} 白名单={len(whitelist)}；先除去黑名单，再以白名单/再动/SSR决定是否停止刷新")
 
         image, evaluated = self._wait_for_stable_cards(context)
         if not evaluated:
             image, evaluated = self._recover_reward_page(context, allow_remove=shared._REWARD_BUDGETS["remove"].pending_before is not None)
         if not evaluated:
+            if getattr(experiment, "controls_cards", False) is True:
+                experiment.stop(context, "奖励卡候选未稳定显示")
+                return False
             logger.warning("奖励牌未稳定显示，交回原推荐/第一项兜底")
             return self._fallback_select(context, image)
         page_counts = self._sync_reward_action_counts(context, image, log_summary=True)
@@ -270,19 +280,25 @@ class ProduceChooseRewardAuto(CustomAction):
             from custom.policy_experiment import current as experiment_session
 
             experiment = experiment_session(context)
+            policy_reroll = False
             if experiment is not None:
                 ex_pool = white or [item for item in allowed if self._stops_refresh(item)] or allowed
                 baseline = max(ex_pool, key=self._selection_key)
-                chosen = experiment.choose(context, image, allowed, baseline, kind="reward")
-                if chosen is not None:
+                controls = self._policy_reward_controls(context, experiment, refresh_budget, page_counts, refresh_attempt)
+                chosen = experiment.choose(context, image, allowed, baseline, kind="reward",
+                                           **({'reward_controls': controls} if controls is not None else {}))
+                policy_reroll = isinstance(chosen, dict) and chosen.get('policy_action') == 'reroll'
+                if chosen is not None and not policy_reroll:
                     return self._select(context, chosen, "HIF 实验评分", evaluated)
-            if white:
+                if chosen is None and getattr(experiment, "strict", False) is True:
+                    return False
+            if white and not policy_reroll:
                 selected = max(white, key=self._selection_key)
                 logger.success(f"奖励白名单命中: {selected['name']}，停止刷新并选择")
                 return self._select(context, selected, "白名单", evaluated)
 
             keep = [item for item in allowed if self._stops_refresh(item)]
-            if keep:
+            if keep and not policy_reroll:
                 selected = max(keep, key=self._selection_key)
                 logger.success(
                     f"奖励出现{'再动' if cultivation_extra_action(selected.get('name_key'), selected['extra_action']) == 'yes' else 'SSR'}牌，"
@@ -300,7 +316,8 @@ class ProduceChooseRewardAuto(CustomAction):
 
             previous_remaining = refresh_budget.remaining
             refresh_attempt += 1
-            logger.info(f"未出现白名单/再动/SSR，尝试再抽选 (本页第 {refresh_attempt} 次，本局已用 {refresh_budget.confirmed} 次)")
+            reason = 'auto-gakumas 请求再抽选' if policy_reroll else '未出现白名单/再动/SSR，尝试再抽选'
+            logger.info(f"{reason} (本页第 {refresh_attempt} 次，本局已用 {refresh_budget.confirmed} 次)")
             # A refresh clicked immediately after a removal can be ignored by
             # the game while the lower controls are still re-enabled.
             time.sleep(0.65)
@@ -318,6 +335,9 @@ class ProduceChooseRewardAuto(CustomAction):
                 next_image, next_evaluated = self._recover_reward_page(context)
             if len(next_evaluated) < 3:
                 refresh_budget.suspended = True
+                if policy_reroll:
+                    experiment.stop(context, '再抽选后的奖励牌未稳定')
+                    return False
                 logger.warning("再抽选后未等到奖励牌完整稳定，按推荐/第一项兜底避免卡住")
                 return self._fallback_select(context, next_image)
             page_counts = self._stable_action_counts(context, next_image)
@@ -325,6 +345,9 @@ class ProduceChooseRewardAuto(CustomAction):
             image, evaluated = next_image, next_evaluated
             if not refresh_budget.confirm(previous_remaining, current_remaining):
                 logger.info("刷新剩余次数未确认减少，本次不计成功，继续选牌")
+                if policy_reroll:
+                    refresh_budget.suspended = True
+                    continue
                 break
             logger.success(f"刷新已核实：剩余 {previous_remaining}→{current_remaining}，本局确认消耗 {refresh_budget.confirmed} 次")
 
@@ -334,6 +357,22 @@ class ProduceChooseRewardAuto(CustomAction):
             selected = max(pool, key=self._selection_key)
             return self._select(context, selected, "再动与稀有度", evaluated)
         return self._fallback_select(context, image)
+
+    @staticmethod
+    def _policy_reward_controls(context, experiment, budget, counts, attempts):
+        if getattr(experiment, 'continuous', False) is not True:
+            return None
+        from custom.hif_selection_route import active_profile, _state
+        if active_profile(context) is None:
+            return None
+        day = _state(context).get('day')
+        if type(day) is not int or not 1 <= day <= 20:
+            return None
+        remaining = counts.get('refresh')
+        available = (budget.can_attempt and type(remaining) is int and remaining == budget.remaining
+                     and attempts < 3)
+        return {'week': day, 'reroll_remaining': remaining if available else 0,
+                'reroll_attempts': min(attempts, 3)}
 
     @classmethod
     def _is_drink_reward(cls, context: Context, image) -> bool:
@@ -1281,10 +1320,19 @@ class ProduceChooseRewardAuto(CustomAction):
             return True
         if self._reward_overlay(context, image):
             return self._fallback_select(context, image)
-        selected, restored = self._limit_acquisition(context, selected, candidates or [selected], image, shared._load_card_lists())
+        from custom.policy_experiment import current as experiment_session
+        from custom.removal import selected_card_box_matches
+
+        experiment = experiment_session(context)
+        if getattr(experiment, "controls_cards", False) is True:
+            restored = True
+        else:
+            selected, restored = self._limit_acquisition(context, selected, candidates or [selected], image, shared._load_card_lists())
         if selected is None or not restored:
             return False  # ProduceActionYield: re-recognize, never Receive.
-        self._click_card(context, selected)
+        image = context.tasker.controller.post_screencap().wait().get()
+        if not selected_card_box_matches(image, selected['box']):
+            self._click_card(context, selected)
         logger.success(
             f"奖励卡选择: reason={reason} name={selected['name']} rarity={selected['rarity']} "
             f"extra_action={selected['extra_action']} priority={selected['priority']} "
@@ -1446,6 +1494,14 @@ class ProduceHIFChangeAuto(ProduceHIFAttributeBase):
                     return True
                 selected = self._destination(evaluated, shared._load_card_lists())
                 inspect_start = time.monotonic()
+                from custom.policy_experiment import current as experiment_session
+                experiment = experiment_session(context)
+                if getattr(experiment, 'controls_cards', False) is True:
+                    selected = experiment.choose(context, image, evaluated, selected, kind='reward', reward_layout='change')
+                    deadline += time.monotonic() - inspect_start
+                    inspect_start = time.monotonic()
+                    if selected is None or context.tasker.stopping:
+                        return False
                 fresh = context.tasker.controller.post_screencap().wait().get() if needs_deck_check(selected) else image
                 selected, restored = reward._limit_acquisition(context, selected, evaluated, fresh, shared._load_card_lists(), exchange=True)
                 deadline += time.monotonic() - inspect_start

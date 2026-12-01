@@ -1,0 +1,293 @@
+"""Reconcile selected-card effect text with catalog ASTs, without guessing ++.
+
+The owned card and its current effect are separate: support enhancement does
+not replace the card in the deck. Only numeric changes explicitly visible in
+an otherwise identical description can be applied by this adapter.
+"""
+from __future__ import annotations
+
+import copy
+import dataclasses
+import json
+import re
+import unicodedata
+
+
+class EffectiveCardError(ValueError):
+    pass
+
+
+def compact(text):
+    text = unicodedata.normalize('NFKC', text)
+    return ''.join(c for c in text if c.isalnum() or c in '+-%')
+
+
+def description_text(text):
+    # Lessons call the same score effect パラメータ; exams label it スコア.
+    text = compact(text).replace('パラメータ', 'スコア')
+    # The same card uses exam/stage wording in battle and lesson wording in
+    # the catalog. Normalize the event name, preserving its timing/effect.
+    text = text.replace('試験ステージ開始時', 'レッスン開始時')
+    text = text.replace('試験ステージ中', 'レッスン中')
+    for footer in ('重複不可', 'レッスン中1回', '試験・ステージ中1回'):
+        text = text.replace(compact(footer), '')
+    return text
+
+
+def detail_body(lines):
+    """Read the ordered effect rows beneath the selected card's type label."""
+    labels = [line for line in lines if compact(line['text']).casefold() in ('mental', 'active', 'trouble')]
+    if len(labels) != 1:
+        raise EffectiveCardError('Selected card type label is not unique')
+    top = labels[0]['bbox'][3]
+    groups = []
+    for line in sorted(lines, key=lambda item: (item['bbox'][1]+item['bbox'][3])/2):
+        x, y, right, bottom = line['bbox']
+        text = compact(line['text'])
+        if y < top-3 or not text or text == '+':
+            continue
+        center = (y+bottom)/2
+        if right <= 120 and len(unicodedata.normalize('NFKC', line['text']).strip()) == 1 and (
+            not text.isdigit() or 75 <= x < right <= 110
+        ) and any(
+            other['bbox'][0] > x and other['bbox'][2] > 120 and len(compact(other['text'])) > 1
+            and abs((other['bbox'][1]+other['bbox'][3])/2-center) <= 12
+            for other in lines
+        ):
+            continue  # Icon beside a label, including a fist read as "1"; preserve lone wrapped text.
+        if groups and abs(groups[-1][0]-center) <= 12:
+            groups[-1][1].append((x, text))
+        else:
+            groups.append((center, [(x, text)]))
+    return ''.join(text for _, row in groups for _, text in sorted(row))
+
+
+_ADDITIONS = {
+    '好印象': 'goodImpressionTurns', 'やる気': 'motivation', '元気': 'genki',
+    '集中': 'concentration', '好調': 'goodConditionTurns', 'パラメータ': 'score',
+    'スコア': 'score', 'スキルカード使用数追加': 'cardUsesRemaining',
+}
+
+
+def _assignments(value, lhs, number):
+    result = []
+    if isinstance(value, dict):
+        if (value.get('type') == 'assignment' and value.get('lhs') == lhs and value.get('op') == '+='
+                and value.get('rhs') == {'type': 'number', 'value': number}):
+            result.append(value['rhs'])
+        for child in value.values():
+            result.extend(_assignments(child, lhs, number))
+    elif isinstance(value, list):
+        for child in value:
+            result.extend(_assignments(child, lhs, number))
+    return result
+
+
+def _score_ratios(value, source, number):
+    found = []
+    if isinstance(value, dict):
+        rhs = value.get('rhs', {})
+        if (number == 1 and value.get('type') == 'assignment' and value.get('lhs') == 'score'
+                and value.get('op') == '+=' and rhs == {'type': 'identifier', 'name': source}):
+            # The catalog omits multiplication by one for a printed 100%.
+            value['rhs'] = rhs = {'type': 'binary', 'op': '*', 'left': rhs,
+                                  'right': {'type': 'number', 'value': 1}}
+        if (value.get('type') == 'assignment' and value.get('lhs') == 'score' and value.get('op') == '+='
+                and rhs.get('type') == 'binary' and rhs.get('op') == '*'
+                and rhs.get('left') == {'type': 'identifier', 'name': source}
+                and rhs.get('right') == {'type': 'number', 'value': number}):
+            found.append(rhs['right'])
+        for child in value.values():
+            found.extend(_score_ratios(child, source, number))
+    elif isinstance(value, list):
+        for child in value:
+            found.extend(_score_ratios(child, source, number))
+    return found
+
+
+def _timed_impression_ratios(value, ratio, turns):
+    found = []
+    if isinstance(value, dict):
+        if (value.get('type') == 'call' and value.get('name') == 'setGoodImpressionTurnsEffectBuff'
+                and value.get('args') == [{'type': 'number', 'value': ratio}, {'type': 'number', 'value': turns}]):
+            found.append(value['args'][0])
+        for child in value.values():
+            found.extend(_timed_impression_ratios(child, ratio, turns))
+    elif isinstance(value, list):
+        for child in value:
+            found.extend(_timed_impression_ratios(child, ratio, turns))
+    return found
+
+
+def reconcile_description(row, observed, *, allow_leading_addition=True):
+    """Return an AST copy whose changed additive constants are all observed.
+
+    Changed conditions and duplicate destinations are rejected. A score ratio
+    can change only at its uniquely matched source-stat multiplication.
+    A leading unconditional additive effect is read explicitly from the text;
+    no effect is inferred from a '+' suffix.
+    """
+    expected = description_text(row['description'])
+    numbers = list(re.finditer(r'\d+', expected))
+    pieces, cursor = [], 0
+    for match in numbers:
+        pieces.extend((re.escape(expected[cursor:match.start()]), r'(\d+)'))
+        cursor = match.end()
+    pieces.append(re.escape(expected[cursor:]))
+    match = re.fullmatch(''.join(pieces), description_text(observed))
+    if match is None:
+        if allow_leading_addition:
+            # Support enhancement may prepend a simple effect (e.g. 元気+1),
+            # after the displayed cost but before the card's own actions.
+            prefix = ''
+            for line in row['description'].splitlines():
+                line = description_text(line)
+                if re.fullmatch(r'(体力|元気|やる気|好印象|集中|好調)消費\d+', line):
+                    prefix += line
+                else:
+                    break
+            text = description_text(observed)
+            if text.startswith(prefix):
+                for label, variable in _ADDITIONS.items():
+                    extra = re.match(re.escape(label) + r'\+(\d{1,2})(?![\d%])', text[len(prefix):])
+                    if extra is None:
+                        continue
+                    reduced = prefix + text[len(prefix) + extra.end():]
+                    try:
+                        parsed, edits = reconcile_description(row, reduced, allow_leading_addition=False)
+                    except EffectiveCardError:
+                        continue
+                    value = int(extra[1])
+                    parsed['actions'].insert(0, {'actions': [{'type': 'assignment', 'lhs': variable, 'op': '+=',
+                                                            'rhs': {'type': 'number', 'value': value}}]})
+                    return parsed, [{'variable': variable, 'before': 0, 'after': value, 'kind': 'added'}, *edits]
+        raise EffectiveCardError('Observed effect structure does not match the catalog')
+    parsed = json.loads(row['parsed_effects_json'])
+    edits = []
+    for token, observed_value in zip(numbers, match.groups()):
+        before, after = int(token.group()), int(observed_value)
+        if before == after:
+            continue
+        prefix = expected[:token.start()]
+        duration = re.match(r'%(\d+)ターン', expected[token.end():])
+        if prefix.endswith('好印象強化+') and duration:
+            destinations = _timed_impression_ratios(parsed.get('actions', []), before / 100, int(duration[1]))
+            if len(destinations) != 1:
+                raise EffectiveCardError('Observed timed buff ratio has no unique AST destination')
+            edits.append((destinations[0], before / 100, after / 100, 'goodImpressionEffectRatio'))
+            continue
+        ratio = next((variable for label, variable in _ADDITIONS.items()
+                      if prefix.endswith(label + 'の') and expected[token.end():].startswith('%分スコア上昇')), None)
+        if ratio is not None:
+            destinations = _score_ratios(parsed.get('actions', []), ratio, before / 100)
+            if len(destinations) != 1:
+                raise EffectiveCardError('Observed score ratio has no unique AST destination')
+            edits.append((destinations[0], before / 100, after / 100, 'scoreRatio:' + ratio))
+            continue
+        names = [name for name in _ADDITIONS if prefix.endswith(name+'+')]
+        if len(names) != 1 or expected[token.end():token.end()+1] == '%':
+            raise EffectiveCardError('Observed change is not a modeled additive effect')
+        lhs = _ADDITIONS[names[0]]
+        destinations = _assignments(parsed.get('actions', []), lhs, before)
+        if len(destinations) != 1:
+            raise EffectiveCardError('Observed numeric change has no unique AST destination')
+        edits.append((destinations[0], before, after, lhs))
+    # Resolve against the original AST before changing values (3->4, 4->5).
+    for target, _, after, _ in edits:
+        target['value'] = after
+    return parsed, [{'variable': lhs, 'before': before, 'after': after} for _, before, after, lhs in edits]
+
+
+def effective_config(original, template, parsed, observed_title):
+    """Copy effect fields while retaining owned identity and memory hooks."""
+    return dataclasses.replace(
+        original, name=observed_title, parsed_effects=copy.deepcopy(parsed),
+        dsl_actions=template.dsl_actions, dsl_conditions=template.dsl_conditions,
+        dsl_cost=template.dsl_cost, dsl_effects=template.dsl_effects,
+    )
+
+
+def resolve_detail_frame(db, owned_ids, ocr, pixels, *, card_box=None):
+    lines = ocr.recognize_array(pixels[300:820, 95:630])['lines']
+    row, effect = resolve_detail(db, owned_ids, lines)
+    if effect is not None:
+        titles = [line for line in lines if compact(line['text']) == compact(row['name'])]
+        if len(titles) != 1:
+            raise EffectiveCardError('Selected effect title position is not unique')
+        top = 300 + titles[0]['bbox'][1] - 7
+        cost_patch = pixels[top:top+39, 573:618]
+        cost = ocr.recognize_array(cost_patch, only_rec=True)
+        text = unicodedata.normalize('NFKC', cost.get('text', '')).strip()
+        if not text and card_box is not None and (cost_patch.min(axis=2) >= 245).mean() > .98:
+            # A base cost of zero has no header badge, but the selected card
+            # still prints 0. A discounted nonzero card keeps its header cost.
+            x, y, width, height = map(int, card_box)
+            if not (0 <= x < x+width <= 720 and 780 <= y < 1000 and 200 <= height <= 290):
+                raise EffectiveCardError('Selected zero-cost card position is invalid')
+            footer = ocr.recognize_array(pixels[y+height-112:y+height-57, x+width-50:min(720, x+width+10)], only_rec=True)
+            from auto_gakumas_hud import integer_line
+            if integer_line(footer, 99) == 0:
+                text = '-0'
+        if not re.fullmatch(r'-\d{1,2}', text):
+            raise EffectiveCardError('Selected temporary effect cost is unreadable')
+        effect['observed_cost'] = int(text[1:])
+    return row, effect
+
+
+def bind_hand_copies(db, owned_ids, rows, effects, read_detail):
+    """Bind verified current effects to conserved owned-card multiplicities."""
+    from collections import Counter
+    available = Counter(owned_ids)
+    result, overlays = dict(rows), dict(effects)
+    for index, row in rows.items():
+        if available[row['id']] > 0:
+            available[row['id']] -= 1
+            continue
+        bases = [cid for cid, count in available.items() if count > 0
+                 and db.get_card_by_id(cid).get('upgraded_id') == row['id']]
+        if len(bases) != 1:
+            raise EffectiveCardError('完整手牌数量与持有牌组不一致')
+        original, effect = read_detail(index, bases)
+        if effect is None or effect['template_id'] != row['id']:
+            raise EffectiveCardError('未确认普通副本的当前强化效果')
+        result[index], overlays[index] = original, effect
+        available[original['id']] -= 1
+    return result, overlays
+
+
+def resolve_detail(db, owned_ids, lines):
+    """Resolve the owned variant separately from its previewed effect template."""
+    owned = {cid: db.get_card_by_id(cid) for cid in set(owned_ids)}
+    labels = [line for line in lines if compact(line['text']).casefold() in ('mental', 'active', 'trouble')]
+    if len(labels) != 1:
+        raise EffectiveCardError('Selected card type label is not unique')
+    type_y = labels[0]['bbox'][1]
+    titles = [compact(line['text']) for line in lines if line['bbox'][3] <= type_y+3]
+    matches = [(row, title) for row in owned.values() for title in titles
+               if compact(row['name']).rstrip('+') == title.rstrip('+')]
+    exact = [(row, title) for row, title in matches if compact(row['name']) == title]
+    if exact:
+        matches = exact
+    if len(matches) != 1:
+        raise EffectiveCardError('Selected title does not uniquely identify an owned variant')
+    original, title = matches[0]
+    exact_title = title == compact(original['name'])
+    body = detail_body(lines)
+    templates = [original]
+    if not exact_title and original.get('upgraded_id'):
+        templates.append(db.get_card_by_id(original['upgraded_id']))
+    resolved = []
+    for template in templates:
+        try:
+            parsed, edits = reconcile_description(template, body)
+        except EffectiveCardError:
+            continue
+        resolved.append((len(edits), template, parsed, edits))
+    if not resolved:
+        raise EffectiveCardError('Current card effects cannot be represented by the catalog')
+    _, template, parsed, edits = min(resolved, key=lambda item: item[0])
+    if exact_title and not edits:
+        return original, None
+    row = dict(original, name=title, description=body)
+    return row, {'owned_id': original['id'], 'template_id': template['id'], 'name': title,
+                 'parsed_effects': parsed, 'edits': edits}

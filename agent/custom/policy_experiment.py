@@ -109,6 +109,21 @@ class ExperimentSession:
         self.task_id = task_id
         self.battle_invalid_reason = None
         self.battle_decided = False
+        self.continuous = config.get("continuous", False) is True
+        self.strict = config.get("strict", False) is True
+
+    @property
+    def controls_cards(self):
+        return self.mode == "apply" and self.continuous
+
+    def stop(self, context, reason):
+        if self.failed:
+            return
+        self.failed = True
+        logger.error(f"auto-gakumas 策略已停止任务：{reason}")
+        self._record({"op": "stop", "reason": reason, "engine": "auto_gakumas"})
+        # Do not wait for post_stop inside a running CustomAction callback.
+        context.tasker.post_stop()
 
     def close(self):
         self.worker.close()
@@ -124,20 +139,99 @@ class ExperimentSession:
         try:
             return self.worker.request(op, payload, lambda: bool(context.tasker.stopping))
         except (OSError, ValueError, RuntimeError, TimeoutError, InterruptedError) as error:
-            self.failed = True
             self.worker.close()
+            if self.strict:
+                self.stop(context, str(error))
+                return None
+            self.failed = True
             logger.warning(f"实验策略本次任务已停用：{error}；继续 EX 策略")
             self._record({"op": op, "status": "worker_error", "reason": str(error)})
             return None
 
-    def begin_battle(self, context):
+    def _frame_call(self, context, op, image, payload):
+        from PIL import Image
+
+        self.sequence += 1
+        self.output.mkdir(parents=True, exist_ok=True)
+        frame_path = self.output / f"frame-{self.sequence}.png"
+        Image.fromarray(image[:, :, :3][:, :, ::-1]).save(frame_path)
+        try:
+            request = {"frame_path": str(frame_path), **payload}
+            reply = self._call(context, op, request)
+            error = (reply or {}).get('error') or {}
+            if op in ('frame_battle', 'frame_observe') and error.get('code') == 'hand_details_required':
+                details = self._read_current_card_details(context, error.get('details', {}).get('slots', []))
+                if details is None:
+                    return None
+                reply = self._call(context, op, {**request, 'hand_details': details})
+            return reply
+        finally:
+            if not self.config.get("save_frames", False):
+                frame_path.unlink(missing_ok=True)
+
+    def _read_current_card_details(self, context, slots):
+        """Select each card once, verify its SELECT marker, then dismiss preview."""
+        from PIL import Image
+        from custom.shop import ocr
+
+        if not 1 <= len(slots) <= 5:
+            self.stop(context, '未取得可核对的手牌位置')
+            return None
+        details = []
+        for row in slots:
+            if context.tasker.stopping:
+                return None
+            x, y, width, height = row['box']
+            if not (0 <= x < x+width <= 720 and 780 <= y < 1000 and 200 <= height <= 290):
+                self.stop(context, '手牌详情位置超出当前手牌区')
+                return None
+            frame = context.tasker.controller.post_screencap().wait().get()
+            selected = ocr(context, frame, [x, 1090, width, 80], ['SELECT'])
+            if not selected:
+                context.tasker.controller.post_click(x+width//2, y+height//2).wait()
+            selected = []
+            for _ in range(5):
+                if context.tasker.stopping:
+                    return None
+                time.sleep(.2)
+                frame = context.tasker.controller.post_screencap().wait().get()
+                selected = ocr(context, frame, [x, 1090, width, 80], ['SELECT'])
+                if selected:
+                    break
+            if not selected:
+                self.stop(context, '手牌预览未确认 SELECT，停止本次详情读取')
+                return None
+            path = self.output / f'hand-{self.sequence}-{row["index"]}.png'
+            Image.fromarray(frame[:, :, :3][:, :, ::-1]).save(path)
+            details.append({**row, 'frame_path': str(path)})
+        # The character area above the tooltip is an inert deselection target.
+        context.tasker.controller.post_click(360, 400).wait()
+        time.sleep(.25)
+        frame = context.tasker.controller.post_screencap().wait().get()
+        if ocr(context, frame, [0, 1090, 720, 80], ['SELECT']):
+            self.stop(context, '手牌预览尚未关闭')
+            return None
+        return details
+
+    def begin_battle(self, context, image=None):
         # ProduceCardsAuto can re-enter the same battle after scene recovery.
         # Only a confirmed reward scene reopens the next battle's experiment.
         self.discard_pending(context)
+        if self.continuous:
+            # The worker keys the battle by the verified loadout's battle_id;
+            # re-entering this action after a popup must retain its history.
+            if image is not None:
+                reply = self._frame_call(context, "frame_observe", image, {})
+                if reply is not None and reply.get("ok") is not True:
+                    self.stop(context, (reply.get("error") or {}).get("message", "战斗初态未确认"))
+            return
         self._call(context, "reset_battle", {})
 
     def invalidate_battle(self, context, reason):
         self.discard_pending(context)
+        if self.continuous:
+            self.stop(context, reason)
+            return
         if self.battle_invalid_reason is None:
             self.battle_invalid_reason = reason
             self._record({"op": "battle_state", "status": "invalidated", "reason": reason})
@@ -148,10 +242,19 @@ class ExperimentSession:
         if last is not None:
             self._call(context, "submitted", {"decision_id": last["decision_id"], "index": last["index"], "confirmed": False})
 
-    def choose(self, context, image, candidates, baseline, *, kind, remaining=None):
+    def action_receipt(self, context, kind, *, name=None, confirmed=True):
+        if not self.continuous:
+            self.invalidate_battle(context, f"EX 已执行 {kind}，首手对照结束")
+            return
+        self.discard_pending(context)
+        reply = self._call(context, "action_receipt", {"kind": kind, "name": name, "confirmed": confirmed})
+        if reply is not None and reply.get("ok") is not True:
+            self.stop(context, (reply.get("error") or {}).get("message", f"{kind} 状态未确认"))
+
+    def choose(self, context, image, candidates, baseline, *, kind, remaining=None, reward_layout=None, reward_controls=None):
         if self.failed or not candidates or context.tasker.stopping:
             return None
-        if kind == "battle" and (self.battle_invalid_reason is not None or self.battle_decided):
+        if kind == "battle" and not self.continuous and (self.battle_invalid_reason is not None or self.battle_decided):
             if self.last_battle is not None:
                 self.invalidate_battle(context, "首个决策未确认执行，已结束本场对照")
             return None
@@ -160,31 +263,70 @@ class ExperimentSession:
         self.discard_pending(context)
         if self.failed:
             return None
-        from PIL import Image
-
         rows = [{"index": i, "name": item.get("rule_name") or item.get("name", ""),
                  "box": [int(v) for v in item["box"]]} for i, item in enumerate(candidates)]
-        self.sequence += 1
-        self.output.mkdir(parents=True, exist_ok=True)
-        frame_path = self.output / f"frame-{self.sequence}.png"
-        Image.fromarray(image[:, :, :3][:, :, ::-1]).save(frame_path)
         baseline_index = next((i for i, item in enumerate(candidates) if item is baseline), None)
         start = time.monotonic()
-        try:
-            reply = self._call(context, "frame_" + kind, {
-                "frame_path": str(frame_path), "candidates": rows, "remaining": remaining,
-                "ex_index": baseline_index,
-            })
-        finally:
-            if not self.config.get("save_frames", False):
-                frame_path.unlink(missing_ok=True)
+        details = []
+        if kind == "reward" and self.continuous:
+            from PIL import Image
+            from custom.removal import selected_card_box_matches
+
+            self.output.mkdir(parents=True, exist_ok=True)
+            for row in rows:
+                if context.tasker.stopping:
+                    return None
+                x, y, w, h = row['box']
+                frame = context.tasker.controller.post_screencap().wait().get()
+                if not selected_card_box_matches(frame, row['box']):
+                    context.tasker.controller.post_click(x + w // 2, y + h // 2).wait()
+                time.sleep(0.35)
+                frame = context.tasker.controller.post_screencap().wait().get()
+                if not selected_card_box_matches(frame, row['box']):
+                    self.stop(context, "奖励卡选中位置未确认")
+                    return None
+                detail_path = self.output / f"reward-{self.sequence + 1}-{row['index']}.png"
+                Image.fromarray(frame[:, :, :3][:, :, ::-1]).save(detail_path)
+                details.append({'index': row['index'], 'box': row['box'], 'frame_path': str(detail_path)})
+        reply = self._frame_call(context, "frame_" + kind, image, {
+            "candidates": rows, "remaining": remaining, "ex_index": baseline_index,
+            **({'reward_layout': reward_layout} if reward_layout is not None else {}),
+            **({'reward_controls': reward_controls} if reward_controls is not None else {}),
+            **({'reward_details': details} if details else {}),
+        })
+        if not self.config.get('save_frames', False):
+            for detail in details:
+                Path(detail['frame_path']).unlink(missing_ok=True)
         if reply is None:
             return None
         result = reply.get("result") or {}
         if not isinstance(result, dict):
             result = {}
+        if kind == 'reward' and result.get('reward_action') == 'reroll' and reply.get('ok') is True:
+            permitted = (self.continuous and isinstance(reward_controls, dict)
+                         and reward_controls.get('reroll_remaining', 0) > 0
+                         and reward_controls.get('reroll_attempts', 3) < 3)
+            if not permitted:
+                self.stop(context, '策略请求再抽选，但当前次数未确认')
+                return None
+            applied = self.mode == 'apply' and not context.tasker.stopping
+            self._record({'op': kind, 'mode': self.mode, 'candidates': rows, 'reply': reply,
+                          'applied': applied, 'scope': 'acquisition_decision'})
+            logger.info(f"auto-gakumas 选牌：再抽选（{'采用' if applied else '仅对照'}）")
+            return {'policy_action': 'reroll'} if applied else None
         index = result.get("index")
         valid_index = type(index) is int and 0 <= index < len(candidates)
+        if reply.get('ok') is True and self.continuous:
+            for proof in result.get('mapping', []):
+                slot = proof.get('index')
+                if type(slot) is not int or not 0 <= slot < len(rows) or rows[slot]['name'] not in ('', '未知'):
+                    continue
+                box, name = proof.get('box'), proof.get('name')
+                if (isinstance(name, str) and name.strip() and isinstance(box, list) and len(box) == 4
+                        and all(type(v) in (int, float) for v in box)
+                        and max(abs(a-b) for a, b in zip(box, rows[slot]['box'])) <= 8):
+                    rows[slot]['name'] = name.rstrip('+')
+                    candidates[slot]['name'] = candidates[slot]['rule_name'] = rows[slot]['name']
         known = valid_index and isinstance(rows[index]["name"], str) and rows[index]["name"] not in ("", "未知")
         decision_id = result.get("decision_id")
         has_receipt = kind != "battle" or isinstance(decision_id, str) and bool(decision_id)
@@ -192,9 +334,9 @@ class ExperimentSession:
         applied = accepted and self.mode == "apply"
         self._record({"op": kind, "mode": self.mode, "candidates": rows, "ex_index": baseline_index,
                       "reply": reply, "applied": applied, "seconds": time.monotonic() - start,
-                      "scope": "first_battle_decision" if kind == "battle" else "acquisition_ranking"})
+                      "scope": ("continuous_battle" if self.continuous else "first_battle_decision") if kind == "battle" else "acquisition_ranking"})
         if accepted:
-            logger.info(f"实验{('首个出牌决策' if kind == 'battle' else '拿卡')}：{rows[index]['name']}"
+            logger.info(f"auto-gakumas {('出牌' if kind == 'battle' else '选牌')}：{rows[index]['name']}"
                         f"（{'采用' if applied else '仅对照'}；{time.monotonic() - start:.2f} 秒）")
             if kind == "battle":
                 self.battle_decided = True
@@ -204,6 +346,9 @@ class ExperimentSession:
                 self.battle_decided = False
             return candidates[index] if applied else None
         reason = (reply.get("error") or {}).get("message") or result.get("reason", "回复未提供有效的已识别候选")
+        if self.strict:
+            self.stop(context, reason)
+            return None
         if reason != self.last_message:
             logger.info(f"实验策略未参与本次{kind}选择：{reason}；采用 EX 策略")
             self.last_message = reason
@@ -216,31 +361,54 @@ class ExperimentSession:
             return
         matches = [row for row in last["candidates"] if row["name"] == name and row["box"] == list(box)]
         confirmed = len(matches) == 1 and matches[0]["index"] == last["index"]
-        self._call(context, "submitted", {"decision_id": last["decision_id"], "index": last["index"], "confirmed": confirmed})
+        reply = self._call(context, "submitted", {"decision_id": last["decision_id"], "index": last["index"], "confirmed": confirmed})
+        if self.continuous:
+            if not confirmed or (reply is not None and reply.get("ok") is not True):
+                self.stop(context, "实际出牌与策略决策不一致，停止并保留本场记录")
+            return
         self.invalidate_battle(context, "首个出牌决策已完成" if confirmed else "EX 执行了另一张牌，实验状态未继续推演")
 
 
-def configure(context, path=None):
+def configure(context, path=None, params=None):
     """Called once at Produce entry; never affects non-HIF cultivation."""
     global _session
     if _session is not None:
         _session.close()
     _session = None
+    from custom.params import action_params
+
+    engine = action_params(params).get("policy_engine")
+    if engine == "ex":
+        logger.info("出牌与选牌策略：EX")
+        return True
+    explicit = engine == "auto_gakumas"
     path = Path(path or CONFIG_PATH)
     if not path.exists():
-        return
+        if explicit:
+            logger.error("auto-gakumas 尚未配置：请先安装策略并设置 config/policy_experiment.json")
+            return False
+        return True
     try:
         config = json.loads(path.read_text("utf-8"))
+        if not isinstance(config, dict):
+            raise ValueError("策略配置必须是 JSON 对象")
+        if explicit:
+            config.update(mode="apply", continuous=True, strict=True)
         mode = config.get("mode", "off")
         if mode == "off":
-            return
+            return True
         if mode not in ("observe", "apply"):
             raise ValueError("mode 必须为 off、observe 或 apply")
         from custom.hif import _next_targets
         entry = context.get_node_data("ProduceEntryFlag") or {}
-        if "ProduceEntryHIF" not in _next_targets(entry.get("next", [])):
+        scenario = context.get_node_data("ProduceChooseScenario") or {}
+        templates = scenario.get("recognition", {}).get("param", {}).get("template", scenario.get("template", []))
+        is_hif = "ProduceEntryHIF" in _next_targets(entry.get("next", [])) or "produce/produce_mainpage_hif.png" in templates
+        if not is_hif:
+            if explicit:
+                raise ValueError("当前剧本不是 HIF，不能启用 auto-gakumas")
             logger.info("实验策略仅用于 HIF，本次使用 EX 策略")
-            return
+            return True
         for key in ("python", "worker", "source_dir", "loadout_path"):
             if not isinstance(config.get(key), str) or not Path(config[key]).is_absolute() or not Path(config[key]).exists():
                 raise ValueError(f"{key} 需要已存在的绝对路径")
@@ -254,9 +422,15 @@ def configure(context, path=None):
                 raise ValueError(f"{key} 范围为 {minimum}–{maximum}")
         output = ROOT / "debug/policy-experiment" / str(time.time_ns())
         _session = ExperimentSession(config, output, task_id=_task_id(context))
-        logger.info(f"HIF 实验策略：{mode}；每场仅测试首个出牌决策，保留 EX 饮料策略")
+        scope = "连续出牌与选牌" if config.get("continuous") else "首个出牌决策对照"
+        logger.info(f"HIF auto-gakumas：{mode}，{scope}；饮料继续按当前配置执行")
+        return True
     except (OSError, ValueError, TypeError) as error:
+        if explicit:
+            logger.error(f"auto-gakumas 配置不可用：{error}")
+            return False
         logger.warning(f"实验策略配置未启用：{error}；本次使用 EX 策略")
+        return True
 
 
 def _task_id(context):

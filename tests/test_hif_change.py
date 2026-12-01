@@ -139,6 +139,22 @@ class HIFChangeTest(unittest.TestCase):
         self.assertTrue(self.run_action(controller, boxes=EVENT_SLOTS))
         self.assertEqual([(149, 907), (360, 1095)], controller.clicks)
 
+    def test_experimental_target_uses_acquisition_rank_and_same_submit_flow(self):
+        controller = Controller()
+        experiment = SimpleNamespace(controls_cards=True,
+            choose=Mock(side_effect=lambda context, image, candidates, baseline, **kwargs: candidates[2]))
+        with patch('custom.policy_experiment.current', return_value=experiment):
+            self.assertTrue(self.run_action(controller))
+        self.assertEqual([(498, 898), (360, 1095)], controller.clicks)
+        self.assertEqual({'kind': 'reward', 'reward_layout': 'change'}, experiment.choose.call_args.kwargs)
+
+    def test_failed_experimental_target_does_not_submit_ex_default(self):
+        controller = Controller()
+        experiment = SimpleNamespace(controls_cards=True, choose=Mock(return_value=None))
+        with patch('custom.policy_experiment.current', return_value=experiment):
+            self.assertFalse(self.run_action(controller))
+        self.assertFalse(controller.clicks)
+
     def test_ignored_next_is_bounded_and_never_logs_success(self):
         controller=Controller(advance=False)
         with patch("custom.produce.shared.logger.success") as success:

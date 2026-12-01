@@ -132,6 +132,11 @@ class ProduceChooseOptionsAuto(CustomAction):
             bool: 选择成功返回 True，否则返回 False
         """
         from custom.hif import _next_targets, outing_header, read_hif_lesson_header
+        from custom.hif_selection_route import options as selection_options
+
+        routed = selection_options(context, argv)
+        if routed is not None:
+            return routed
 
         entry = context.get_node_data("ProduceEntryFlag")
         if isinstance(entry, dict) and "ProduceEntryHIF" in _next_targets(entry.get("next", [])):
@@ -575,7 +580,10 @@ class ProduceHIFAttributeBase(CustomAction):
                         logger.warning(f"HIF{label}: 未找到设置的属性 {attribute}，保留画面重识别")
                         return True
                 else:
-                    row = rows[option - 1]
+                    row = self._lesson_option(context, image, rows, option)
+                    if row is None:
+                        logger.warning(f"HIF{label}: 未确认路线所需选项，保留页面")
+                        return False
                 if clicked_stage == stage and clicks >= 3:
                     break
                 box = list(row[1])
@@ -645,6 +653,9 @@ class ProduceHIFAttributeBase(CustomAction):
 
     def _lesson_attribute(self, context, image, rows, event_text):
         return self._selected_attribute(context, "lesson_attribute")
+
+    def _lesson_option(self, context, image, rows, option):
+        return rows[option - 1]
 
 
 @AgentServer.custom_action("ProduceHIFChooseClassAuto")

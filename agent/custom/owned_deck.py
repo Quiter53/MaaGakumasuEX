@@ -114,6 +114,15 @@ def page_rows(context, image, *, read_names=True):
     # rows, but all four real edges are still required independently.
     for group in sorted(groups, key=lambda g: np.median([b[1] for b in g])):
         y = round(float(np.median([b[1] for b in group])))
+        if verified:
+            # A card's upgrade badge can extend the NN box into the gap above
+            # its row. Anchor to the preceding measured frame edges so the
+            # nearest horizontal edge cannot belong to the previous card row.
+            previous_y = round(float(np.median([box[1] for box in verified[-1]])))
+            rows_apart = round((y - previous_y) / 153)
+            grid_y = previous_y + rows_apart * 153
+            if rows_apart >= 1 and abs(grid_y - y) <= 12:
+                y = grid_y
         cells = []
         for column in range(4):
             x = origin + 160 * column

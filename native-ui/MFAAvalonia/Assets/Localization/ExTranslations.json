@@ -1,4 +1,49 @@
 {
+  "auto-gakumas 配置状态": [
+    "auto-gakumas configuration",
+    "auto-gakumas の設定状況",
+    "auto-gakumas 設定狀態"
+  ],
+  "尚未配置 auto-gakumas。请安装实验附加包，并在 config/policy_experiment.json 中填写路径与当前编队。": [
+    "auto-gakumas is not configured. Install the experimental add-on and set the paths and current loadout in config/policy_experiment.json.",
+    "auto-gakumas は未設定です。実験用追加パッケージをインストールし、config/policy_experiment.json にパスと現在の編成を設定してください。",
+    "尚未設定 auto-gakumas。請安裝實驗附加包，並在 config/policy_experiment.json 中填寫路徑與目前編隊。"
+  ],
+  "auto-gakumas 配置无法读取，请检查 config/policy_experiment.json。": [
+    "Cannot read the auto-gakumas configuration. Check config/policy_experiment.json.",
+    "auto-gakumas の設定を読み込めません。config/policy_experiment.json を確認してください。",
+    "無法讀取 auto-gakumas 設定，請檢查 config/policy_experiment.json。"
+  ],
+  "auto-gakumas 的 {0} 路径未就绪，请检查 config/policy_experiment.json。": [
+    "The auto-gakumas {0} path is not ready. Check config/policy_experiment.json.",
+    "auto-gakumas の{0}パスが無効です。config/policy_experiment.json を確認してください。",
+    "auto-gakumas 的 {0} 路徑尚未就緒，請檢查 config/policy_experiment.json。"
+  ],
+  "配置路径已确认。开始时核对当前编队与场景。": [
+    "Configuration paths confirmed. The current loadout and scene will be checked at task start.",
+    "設定パスを確認しました。開始時に現在の編成とシーンを照合します。",
+    "設定路徑已確認。開始時核對目前編隊與場景。"
+  ],
+  "重新检查": [
+    "Check again",
+    "再確認",
+    "重新檢查"
+  ],
+  "策略脚本": [
+    "strategy script",
+    "戦略スクリプト",
+    "策略腳本"
+  ],
+  "源码目录": [
+    "source directory",
+    "ソースディレクトリ",
+    "原始碼目錄"
+  ],
+  "编队文件": [
+    "loadout file",
+    "編成ファイル",
+    "編隊檔案"
+  ],
   "出牌规则": [
     "Card rules",
     "カードルール",

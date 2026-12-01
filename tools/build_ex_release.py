@@ -19,6 +19,9 @@ RUNTIME_DIRS=('libs','python','runtimes','plugins')
 RUNTIME_FILES=('MaaGakumasu.exe','MFAAvalonia.dll','MFAAvalonia.deps.json',
                'MFAAvalonia.runtimeconfig.json','libloader.dll',
                'DependencySetup_依赖库安装_win.bat','logo.ico')
+POLICY_TOOLS = ('setup_auto_gakumas.py', 'auto_gakumas_source_manifest.json',
+                'auto_gakumas_worker.py', 'auto_gakumas_frames.py', 'auto_gakumas_hand.py',
+                'auto_gakumas_hud.py', 'auto_gakumas_state.py', 'auto_gakumas_effective_cards.py')
 
 def digest(p):return hashlib.sha256(p.read_bytes()).hexdigest()
 
@@ -124,6 +127,10 @@ def build(runtime,core,target,prerelease=False):
     shutil.copytree(repo/'agent',target/'agent',
         ignore=shutil.ignore_patterns('__pycache__','*.pyc','*.md'))
     shutil.copytree(repo/'assets',target,dirs_exist_ok=True)
+    (target/'tools').mkdir(exist_ok=True)
+    for name in POLICY_TOOLS:
+        shutil.copy2(repo/'tools'/name, target/'tools'/name)
+    shutil.copy2(repo/'tools/hif_selection_route.example.json', target/'tools/hif_selection_route.example.json')
     # Replace the original dependency instead of shadowing it at the root.
     shutil.copy2(core,target/'libs/MFAAvalonia.Core.dll')
     sync_managed_dependencies(runtime, core, target)

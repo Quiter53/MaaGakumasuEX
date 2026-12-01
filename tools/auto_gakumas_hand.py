@@ -98,7 +98,80 @@ def _resolve_title(lines, catalog, visible_right):
     return None, sorted(set(exact) | possible)
 
 
-def read_hand(ocr, rgb, db, plan):
+def _one_character_edit(a, b):
+    if len(a) == len(b):
+        return sum(x != y for x, y in zip(a, b)) <= 1
+    if len(a) > len(b):
+        a, b = b, a
+    return len(b) == len(a) + 1 and any(a == b[:i] + b[i + 1:] for i in range(len(b)))
+
+
+def detail_title_agrees(observed, full, catalog, *, covered=False, clipped_right=False):
+    """Cross-check a verified full tooltip against a small OCR title typo.
+
+    The tooltip supplies the exact variant. One-character OCR edits are only
+    accepted for long titles unique across card families.
+    """
+    observed, full = title_key(observed), title_key(full)
+    # A tiny '+' is often recognized as 十. Only a separately verified
+    # full tooltip may establish that suffix; small-title OCR alone may not.
+    if full.endswith('+') and observed.endswith('十'):
+        observed = observed[:-1] + '+'
+    if observed == full:
+        return True
+    # OCR may turn a glyph cut by the covering card into another character
+    # (コ -> ニ). Compare only the intact prefix when its last OCR glyph
+    # touches that actual occlusion boundary. The full tooltip supplies ID.
+    if covered and clipped_right and len(observed) >= 4:
+        prefix = observed[:-1]
+        families = {title_key(row['name']).rstrip('+') for row in catalog
+                    if title_key(row['name']).startswith(prefix)}
+        if full.startswith(prefix) and families == {full.rstrip('+')}:
+            return True
+    compared = full[:len(observed)] if covered and len(observed) < len(full) else full
+    # Small kana text can lose or gain dakuten. A complete selected tooltip
+    # still supplies identity; reject any collision in the catalog prefix.
+    def unvoiced(value):
+        return ''.join(c for c in unicodedata.normalize('NFD', value) if c not in ('\u3099', '\u309a'))
+    if len(observed) >= 3 and unvoiced(observed) == unvoiced(compared):
+        families = {title_key(row['name']).rstrip('+') for row in catalog
+                    if unvoiced(title_key(row['name'])[:len(observed)] if covered else title_key(row['name'])) == unvoiced(observed)}
+        return families == {full.rstrip('+')}
+    if min(len(observed), len(compared)) < 6 or not _one_character_edit(observed, compared):
+        return False
+    families = {title_key(row['name']).rstrip('+') for row in catalog
+                if _one_character_edit(observed, title_key(row['name'])[:len(observed)] if covered else title_key(row['name']))}
+    return families == {full.rstrip('+')}
+
+
+def join_title_fragments(lines):
+    """Reassemble OCR boxes on one printed line, preserving separate rows."""
+    groups = []
+    for line in sorted(lines, key=lambda row: (row['bbox'][1] + row['bbox'][3]) / 2):
+        left, top, right, bottom = line['bbox']
+        center = (top + bottom) / 2
+        if groups and abs(groups[-1][0] - center) <= 10:
+            groups[-1][1].append(line)
+        else:
+            groups.append((center, [line]))
+    result = []
+    for _, group in groups:
+        group.sort(key=lambda row: row['bbox'][0])
+        result.append({'text': ''.join(row['text'] for row in group),
+                       'bbox': [min(row['bbox'][0] for row in group), min(row['bbox'][1] for row in group),
+                                max(row['bbox'][2] for row in group), max(row['bbox'][3] for row in group)]})
+    return result
+
+
+def selected_marker_count(ocr, rgb, box):
+    """Match the runtime collector's SELECT text inside this card's footer."""
+    x, _, width, _ = box
+    footer = ocr.recognize_array(rgb[1090:1170, x:x+width])
+    return sum('select' in title_key(line['text']) and 0 <= (line['bbox'][0]+line['bbox'][2])/2 <= width
+               for line in footer['lines'])
+
+
+def read_hand(ocr, rgb, db, plan, *, effective_rows=None):
     """Return upstream RecognizedCards only when every detected slot is exact.
 
     All recognition uses this RGB frame. No controller inputs, artwork identity,
@@ -118,19 +191,42 @@ def read_hand(ocr, rgb, db, plan):
     for index, slot in enumerate(slots):
         x, y, width, height = slot['box']
         top, bottom = y + height - 40, min(rgb.shape[0], y + height + 4)
-        visible_right = x + width
+        # A detector box edge is not an occluding card. Long complete names
+        # legitimately reach it; only a neighboring card can hide a '+' suffix.
+        visible_right = rgb.shape[1] + 1
+        cover_bottom = bottom
         if index + 1 < len(slots):
             nx, ny, nw, nh = slots[index + 1]['box']
-            if ny < bottom and ny + nh > top:
-                visible_right = min(visible_right, nx)
-        result = ocr.recognize_array(rgb[top:bottom, x:x + width])
+            if nx < x + width and ny < bottom and ny + nh > top:
+                visible_right = nx
+                cover_bottom = ny + nh
+        if visible_right < x + width and cover_bottom < bottom:
+            # A selected neighbor rises above this title. Only its rectangle
+            # covers the card: the suffix below its bottom edge remains visible.
+            # Remove the neighbor's pixels, not that entire horizontal column.
+            title_pixels = rgb[top:bottom, x:x+width].copy()
+            title_pixels[:max(0, cover_bottom-top), visible_right-x:] = 255
+        else:
+            title_pixels = rgb[top:bottom, x:min(x+width, visible_right)]
+        result = ocr.recognize_array(title_pixels)
         lines = []
         for line in result.get('lines', []):
             left, y1, right, y2 = line['bbox']
             if x + (left + right) / 2 >= visible_right:
                 continue  # A neighboring title inside the overlapping NN box.
             lines.append({'text': line['text'], 'bbox': [x + left, top + y1, x + right, top + y2]})
+        lines = join_title_fragments(lines)
         row, possible = _resolve_title(lines, catalog, visible_right)
+        supplied = (effective_rows or {}).get(index)
+        if supplied is not None:
+            def matches_detail(line):
+                observed, full = title_key(line['text']), title_key(supplied['name'])
+                return detail_title_agrees(observed, full, catalog, covered=visible_right < rgb.shape[1],
+                                           clipped_right=line['bbox'][2] >= visible_right - 2) or (
+                    visible_right < rgb.shape[1] and len(observed) >= 3 and full.startswith(observed))
+            if not any(matches_detail(line) for line in lines):
+                raise HandReadError(f'展开详情与当前手牌名称不同（第 {index + 1} 格）', slots)
+            row, possible = supplied, []
         slot['ocr'] = lines
         slot['possible_ids'] = possible
         slot['card_id'] = int(row['id']) if row else None

@@ -32,7 +32,7 @@ using Action = System.Action;
 
 namespace MFAAvalonia.Helper;
 
-public class TaskOptionGenerator(TaskQueueViewModel viewModel, Action saveConfigurationAction)
+public class TaskOptionGenerator(TaskQueueViewModel viewModel, Action saveConfigurationAction, string? policyRoot = null)
 {
     // 嵌套层级：0 为顶层选项（分组卡片标题使用粗体），子选项使用常规字重。
     private int _depth;
@@ -840,6 +840,7 @@ public class TaskOptionGenerator(TaskQueueViewModel viewModel, Action saveConfig
         
         wrapper.Children.Add(subOptionsBorder);
 
+
         return wrapper;
     }
 
@@ -944,6 +945,31 @@ public class TaskOptionGenerator(TaskQueueViewModel viewModel, Action saveConfig
         });
 
         wrapper.Children.Add(subOptionsBorder);
+
+        if (option.Name == "出牌与选牌策略")
+        {
+            comboBox.Tag = "policy-engine";
+            comboBox.Bind(Avalonia.Automation.AutomationProperties.NameProperty,
+                new ResourceBindingWithFallback(option.DisplayName, option.Name));
+            var status = new TextBlock { TextWrapping = TextWrapping.Wrap, Classes = { "lg-body" }, Tag = "policy-engine-status" };
+            Avalonia.Automation.AutomationProperties.SetName(status, ExText.T("auto-gakumas 配置状态"));
+            var refresh = new Button { Content = ExText.T("重新检查"), Classes = { "lg-sm" },
+                HorizontalAlignment = HorizontalAlignment.Left, Tag = "policy-engine-refresh" };
+            BindIdleEnabled(refresh);
+            var panel = new StackPanel { Margin = new Thickness(10, 4, 10, 6), Spacing = 5, Children = { status, refresh } };
+            void RefreshStatus()
+            {
+                panel.IsVisible = comboBox.SelectedItem is MaaInterface.MaaInterfaceOptionCase { Name: "auto-gakumas" };
+                if (!panel.IsVisible) return;
+                var result = PolicyExperimentStatus.Read(policyRoot ?? AppPaths.InstallRoot);
+                status.Text = result.Message;
+                status.Classes.Set("lg-danger", !result.PathsAvailable);
+            }
+            comboBox.SelectionChanged += (_, _) => RefreshStatus();
+            refresh.Click += (_, _) => RefreshStatus();
+            RefreshStatus();
+            wrapper.Children.Add(panel);
+        }
 
         return wrapper;
     }

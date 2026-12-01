@@ -10,10 +10,58 @@ import re
 import unicodedata
 
 import numpy as np
-from PIL import Image
 
-HP_ROI = (578, 207, 95, 44)
+HP_ROI = (578, 207, 65, 44)
 GENKI_ROI = (610, 165, 110, 48)
+TURN_ROI = (15, 65, 80, 50)
+
+
+def read_logic_buffs(rgb, ocr):
+    """Read the two fixed Logic exam counters in EX's 720p layout.
+
+    Upstream's proportional 1600p grid can sample another status row here.
+    The two counters keep their slots even at zero (inactive gray icons).
+    Require the active cyan icon and isolate its outlined integer; an unread
+    number stays unknown, rather than taking a digit from another status.
+    """
+    if rgb.shape[:2] not in ((1279, 720), (1280, 720)):
+        return {}, {}
+    values, evidence = {}, {}
+    for key, cy, y in (('goodImpressionTurns', 261, 263), ('motivation', 323, 325)):
+        icon = rgb[cy-18:cy+18, 25:63, :3]
+        red, green, blue = (icon[:, :, i].astype('int16') for i in range(3))
+        cyan = (blue > 180) & (green > 110) & (red < 135) & (blue-red >= 55)
+        if cyan.mean() < .25:
+            continue
+        value, proof = read_number(ocr, rgb, (57, y, 70, 27), 999, white_text=True)
+        evidence[key] = proof
+        if value is not None:
+            values[key] = value
+    return values, evidence
+
+
+def read_item_counters(rgb, ocr, items):
+    """Read verified counter badges by item ID, never from the nearby HP field.
+
+    A missing badge is unknown. Its prior confirmed value is retained by the
+    state tracker; this reader does not turn an absent digit into zero.
+    """
+    result = {}
+    for item in items:
+        roi = item.get('counter_roi')
+        if roi is None:
+            continue
+        if (not isinstance(roi, list) or len(roi) != 4 or any(type(v) is not int for v in roi)):
+            raise ValueError('P-item counter_roi must be four integer pixels')
+        x, y, w, h = roi
+        # Right-side item badges are below the entire stamina/genki HUD.
+        if not (630 <= x < 720 and 250 <= y < 700 and 0 < w <= 70 and 0 < h <= 65
+                and x+w <= 720 and y+h <= rgb.shape[0]):
+            raise ValueError('P-item counter ROI is outside the right-side item badge strip')
+        count, _ = read_number(ocr, rgb, roi, 99)
+        if count is not None:
+            result[int(item['item_id'])] = count
+    return result
 
 
 def integer_line(result, maximum):
@@ -21,9 +69,19 @@ def integer_line(result, maximum):
     for line in result.get('lines', []):
         text = unicodedata.normalize('NFKC', str(line.get('text', ''))).strip()
         # These crops contain only one numeric field. Ignore nonnumeric OCR
-        # from the animated background; the same number must still agree at
-        # native and enlarged resolution. A numeric-context O is zero.
+        # from the animated background. A numeric-context O is zero.
         text = text.strip('♡♥❤\ufe0f ').replace('O', '0').replace('o', '0')
+        # These fields display integers. An OCR sentence dot after the last
+        # digit is decoration; an internal decimal separator remains invalid.
+        text = re.sub(r'(?<=\d)[.。]$', '', text)
+        # A fixed numeric field can include an adjacent icon or border glyph.
+        # Remove only edge decoration; retain signs, %, separators and words.
+        def decoration(char):
+            return char not in '-+%/.,' and unicodedata.category(char) in ('So', 'Ps', 'Pe', 'Pi', 'Pf', 'Po')
+        while text and decoration(text[0]):
+            text = text[1:]
+        while text and decoration(text[-1]):
+            text = text[:-1]
         if not re.fullmatch(r'(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)', text):
             continue
         value = int(text.replace(',', ''))
@@ -33,22 +91,26 @@ def integer_line(result, maximum):
     return values[0] if len(values) == 1 else None
 
 
-def read_number(ocr, rgb, roi, maximum):
+def read_number(ocr, rgb, roi, maximum, *, white_text=False):
     x, y, w, h = roi
     patch = np.ascontiguousarray(rgb[y:y+h, x:x+w, :3])
-    native = ocr.recognize_array(patch)
-    larger = np.asarray(Image.fromarray(patch).resize((w*3, h*3), Image.Resampling.BICUBIC))
-    scaled = ocr.recognize_array(larger)
-    a, b = integer_line(native, maximum), integer_line(scaled, maximum)
-    return (a if a is not None and a == b else None), {'roi': list(roi), 'native': native, 'scaled': scaled}
+    if white_text:
+        # The score is white text drawn over the moving idol portrait. Isolate
+        # that font color before recognition; its dark outline is background.
+        patch = np.repeat(np.where(patch.min(axis=2) >= 245, 0, 255)[:, :, None], 3, axis=2).astype(np.uint8)
+    # These ROIs already locate one number. Running a text detector again
+    # splits outlined digits into their holes (26 -> 6, 78 -> 0/O).
+    # Use Maa's line recognizer directly, without scaling or guessed digits.
+    result = ocr.recognize_array(patch, only_rec=True)
+    return integer_line(result, maximum), {'roi': list(roi), 'white_text': white_text, 'line_recognition': result}
 
 
 def player_score_roi(rgb):
     """Find the wide white frame around the player's portrait in the rank strip.
 
-    Rival portraits are narrow and not white-framed. Its two vertical sides and
-    bottom-right corner must all be present. Large score digits can cover most
-    of the bottom border, while the unfilled right end of the bar stays visible.
+    Rival portraits are narrow and not white-framed. Require two vertical sides
+    and a horizontal edge. Large score digits can cover the bottom corner;
+    the top edge then anchors the fixed-height portrait instead.
     """
     white = np.all(rgb[40:125, 210:720, :3] >= 230, axis=2)
     # Extract long vertical runs using NumPy; the product Python environment
@@ -80,24 +142,56 @@ def player_score_roi(rgb):
         left, right = left_group[-1], right_group[0]
         if not 110 <= right - left <= 145:
             continue
-        bottom = np.all(rgb[145:170, right-20:right+2, :3] >= 230, axis=2).mean(axis=1)
+        # Score glyphs overlap the lower border. Check its actual corner,
+        # not the 20-pixel segment that a four-digit score can partially cover.
+        bottom = np.all(rgb[145:170, right-8:right+2, :3] >= 230, axis=2).mean(axis=1)
         rows = np.flatnonzero(bottom >= .90)
         if rows.size:
             y = 145 + int(rows[-1])
             choices.append((max(0, left-1), y-44, right-left+6, 48))
+        else:
+            # Five-digit scores can cover the entire lower corner. The top
+            # edge remains above the portrait; pair it with the two measured
+            # vertical sides instead of requiring an edge behind score ink.
+            top = np.all(rgb[:30, left+4:right-4, :3] >= 230, axis=2).mean(axis=1)
+            top_rows = np.flatnonzero(top >= .90)
+            if top_rows.size:
+                choices.append((max(0, left-1), int(top_rows[-1])+112, right-left+6, 48))
     return choices[0] if len(choices) == 1 else None
 
 
-def read_hif_hud(rgb, ocr):
+def read_bonus_turns(rgb, ocr):
+    """The cyan +N pill adds turns to the main disc (e.g. 私がスター)."""
+    roi = [90, 118, 70, 45]
+    x, y, w, h = roi
+    patch = rgb[y:y+h, x:x+w, :3].astype(np.int16)
+    r, g, b = patch[:, :, 0], patch[:, :, 1], patch[:, :, 2]
+    cyan = (b > 180) & (g > 125) & (r < 150) & (b-r > 65)
+    if cyan.sum() < 12 or (patch.min(2) > 225).mean() <= .20:
+        return 0, {'roi': roi, 'pill': False}
+    result = ocr.recognize_array(rgb[y:y+h, x:x+w], only_rec=True)
+    text = ''.join(unicodedata.normalize('NFKC', result.get('text', '')).split())
+    value = int(text[1:]) if re.fullmatch(r'\+[1-9][0-9]?', text) else None
+    return value, {'roi': roi, 'pill': True, 'line_recognition': result}
+
+
+def read_hif_hud(rgb, ocr, *, kind='exam'):
     if not isinstance(rgb, np.ndarray) or rgb.ndim != 3 or rgb.shape[1] != 720 or rgb.shape[0] not in (1279, 1280):
         raise ValueError('HIF HUD requires an RGB 720x1280 game frame')
+    if kind != 'exam':
+        return {'stamina': None, 'genki': None, 'score': None, 'evidence': {'reason': 'lesson HUD requires calibrated actual frame'}}
     roi = player_score_roi(rgb)
     # No active rank frame means this is not a supported exam HUD. Never read
     # plausible numbers from a Home, schedule or lesson page as battle state.
     if roi is None:
         return {'stamina': None, 'genki': None, 'score': None, 'evidence': {'reason': 'active player frame not found'}}
     hp, hp_evidence = read_number(ocr, rgb, HP_ROI, 99)
-    genki, genki_evidence = read_number(ocr, rgb, GENKI_ROI, 99999)
-    score, score_evidence = read_number(ocr, rgb, roi, 99999999)
+    genki, genki_evidence = read_number(ocr, rgb, GENKI_ROI, 99999, white_text=True)
+    score, score_evidence = read_number(ocr, rgb, roi, 99999999, white_text=True)
+    remaining, turn_evidence = read_number(ocr, rgb, TURN_ROI, 99)
+    extra, bonus_evidence = read_bonus_turns(rgb, ocr)
+    turn_evidence.update(base=remaining, bonus=extra, bonus_evidence=bonus_evidence)
+    remaining = remaining + extra if remaining is not None and extra is not None else None
     return {'stamina': hp, 'genki': genki, 'score': score,
-            'evidence': {'stamina': hp_evidence, 'genki': genki_evidence, 'score': score_evidence}}
+            'remaining': remaining,
+            'evidence': {'stamina': hp_evidence, 'genki': genki_evidence, 'score': score_evidence, 'remaining': turn_evidence}}

@@ -295,7 +295,7 @@ class ProduceRewardRoutingTest(unittest.TestCase):
         card = pipeline["ProduceChooseCardRewardFlag"]
         self.assertEqual(
             ["produce/choose_cards.png"],
-            card["recognition"]["param"]["template"],
+            card["recognition"]["param"]["any_of"][0]["template"],
         )
         self.assertNotIn("Node.Action.Succeeded", pipeline["ProduceChooseRewardStrategy"].get("focus", {}))
 

@@ -22,6 +22,8 @@ EXPECTED_IDS = {
     '20260813-013953-592-battle.png': [399, 89],
     '20260813-020212-150-battle.png': [427, 305, 181],
     '20260813-215954-231-battle.png': [4, 2, 742],
+    'exam1-turn1.png': [676, 128, 67],
+    'exam1-turn2.png': [672, 585, 674],
 }
 EXPECTED_INCOMPLETE_SLOTS = {
     '20260813-012653-613-battle.png': 3,
@@ -47,6 +49,7 @@ def main():
     ocr = MaaOCR(ROOT / 'assets/resource/base')
     paths = sorted((args.fixtures / 'hand').glob('*.png'))
     paths += [args.fixtures / 'card_rules/stuck-game.png', args.fixtures / 'deck/owned-drawer-24.png']
+    paths += [args.fixtures / 'hif-selection-route' / name for name in ('exam1-turn1.png', 'exam1-turn2.png')]
     records = []
     for path in paths:
         frame = np.asarray(Image.open(path).convert('RGB'))
@@ -67,6 +70,8 @@ def main():
         if path.name == 'stuck-game.png':
             assert [slot['card_id'] for slot in row['slots']] == [None, 715, 23, 153, 23]
             assert row['slots'][0]['possible_ids'] == [294, 295]
+            # The raised fifth card leaves the fourth '+' visible below it.
+            assert row['slots'][3]['possible_ids'] == []
             assert row['slots'][0]['label'] == 'useless'
         row['seconds'] = time.perf_counter() - start
         records.append(row)

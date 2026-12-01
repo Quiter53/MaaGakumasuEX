@@ -30,6 +30,8 @@
             "[JumpBack]ProduceDisconnectError",
             "[JumpBack]ProduceDisconnectTitle",
             "[JumpBack]ProduceDisconnectHome",
+            "ProduceHIFSelectionHomeConfirm",
+            "ProduceHIFSelectionComplete",
             "ProduceMemoryFlag",
             "ProducePhotoSelectResume",
             "ProducePhotoConfirmResume",
@@ -784,6 +786,8 @@
             "[JumpBack]ProduceDisconnectError",
             "[JumpBack]ProduceDisconnectTitle",
             "[JumpBack]ProduceDisconnectHome",
+            "ProduceHIFSelectionHomeConfirm",
+            "ProduceHIFSelectionComplete",
             "ProduceMemoryFlag",
             "[JumpBack]ProduceKeepDrinkFlag",
             "[JumpBack]ProduceChooseDrinkFastFlag",
@@ -792,6 +796,11 @@
             "ProduceGeneration",
             "ProducePhotoSelectResume",
             "ProducePhotoConfirmResume",
+            "[JumpBack]ProduceHIFSelectionSchedule",
+            "[JumpBack]ProduceHIFSelectionChoices",
+            "[JumpBack]ProduceHIFSelectionItem",
+            "[JumpBack]ProduceHIFSelectionChange",
+            "[JumpBack]ProduceHIFSelectionChangeSource",
             "[JumpBack]ProduceChooseEventFlag",
             "[JumpBack]ProduceCardsFlag",
             "[JumpBack]ProduceChooseItemFlag",
@@ -799,6 +808,7 @@
             "[JumpBack]ProduceCloseCardDetail",
             "[JumpBack]ProduceCancelRewardRemoveDialog",
             "[JumpBack]ProduceCancelRewardSelection",
+            "[JumpBack]ProduceChooseSelectedCardFlag",
             "[JumpBack]ProduceChooseGetFlag",
             "[JumpBack]ProduceChooseStrengthenFlag",
             "[JumpBack]ProduceChooseDeleteFlag",
@@ -858,6 +868,59 @@
         },
         "post_delay": 0
     },
+    "ProduceHIFSelectionChoices": {
+        "recognition": {
+            "type": "Custom",
+            "param": {"custom_recognition": "ProduceHIFSelectionChoices"}
+        },
+        "action": {
+            "type": "Custom",
+            "param": {"custom_action": "ProduceHIFSelectionChoicesAuto"}
+        },
+        "post_delay": 400,
+        "on_error": ["ProduceActionYield"],
+        "next": []
+    },
+    "ProduceHIFSelectionSchedule": {
+        "recognition": {
+            "type": "Custom",
+            "param": {"custom_recognition": "ProduceHIFSelectionSchedule"}
+        },
+        "action": {
+            "type": "Custom",
+            "param": {"custom_action": "ProduceHIFSelectionScheduleAuto"}
+        },
+        "post_delay": 400,
+        "on_error": ["ProduceActionYield"],
+        "next": []
+    },
+    "ProduceHIFSelectionItem": {
+        "recognition": {
+            "type": "Custom",
+            "param": {"custom_recognition": "ProduceHIFSelectionItem"}
+        },
+        "action": {
+            "type": "Custom",
+            "param": {"custom_action": "ProduceHIFSelectionItemAuto"}
+        },
+        "post_delay": 400,
+        "on_error": ["ProduceActionYield"],
+        "next": []
+    },
+    "ProduceHIFSelectionChange": {
+        "recognition": {"type": "Custom", "param": {"custom_recognition": "ProduceHIFSelectionChange"}},
+        "action": {"type": "Custom", "param": {"custom_action": "ProduceHIFChangeAuto"}},
+        "post_delay": 400,
+        "on_error": ["ProduceActionYield"],
+        "next": []
+    },
+    "ProduceHIFSelectionChangeSource": {
+        "recognition": {"type": "Custom", "param": {"custom_recognition": "ProduceHIFSelectionChangeSource"}},
+        "action": {"type": "Custom", "param": {"custom_action": "ProduceHIFChangeSourceAuto"}},
+        "post_delay": 400,
+        "on_error": ["ProduceActionYield"],
+        "next": []
+    },
     "ProduceChooseEventFlag": {
         "recognition": {
             "type": "TemplateMatch",
@@ -884,11 +947,107 @@
         "post_delay": 0,
         "on_error": ["ProduceActionYield"]
     },
+    "ProduceChooseSelectedCardFlag": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": [
+                    {
+                        "recognition": "ColorMatch",
+                        "roi": [
+                            80,
+                            700,
+                            20,
+                            40
+                        ],
+                        "method": 4,
+                        "lower": [
+                            [
+                                245,
+                                245,
+                                245
+                            ]
+                        ],
+                        "upper": [
+                            [
+                                255,
+                                255,
+                                255
+                            ]
+                        ],
+                        "count": 700
+                    },
+                    {
+                        "recognition": "OCR",
+                        "roi": [
+                            240,
+                            1055,
+                            250,
+                            80
+                        ],
+                        "expected": [
+                            "受け取る",
+                            "领取",
+                            "領取"
+                        ]
+                    },
+                    {
+                        "recognition": "OCR",
+                        "roi": [
+                            40,
+                            1070,
+                            180,
+                            60
+                        ],
+                        "expected": [
+                            "カード除去",
+                            "卡牌移除",
+                            "卡牌除去"
+                        ]
+                    },
+                    {
+                        "recognition": "OCR",
+                        "roi": [
+                            550,
+                            1070,
+                            120,
+                            60
+                        ],
+                        "expected": [
+                            "再抽選",
+                            "重新抽选",
+                            "重新抽選"
+                        ]
+                    }
+                ]
+            }
+        },
+        "action": {
+            "type": "DoNothing",
+            "param": {}
+        },
+        "post_wait_freezes": 200,
+        "focus": {
+            "Node.Recognition.Succeeded": "[color:LimeGreen]事件: 选择饮料、物品、卡牌[/color]"
+        },
+        "next": [
+            "[JumpBack]ProduceDisconnectError",
+            "[JumpBack]ProduceDisconnectTitle",
+            "[JumpBack]ProduceDisconnectHome",
+            "ProduceChooseRewardStrategy",
+            "ProduceChooseSkip"
+        ]
+    },
     "ProduceChooseGetFlag": {
         "recognition": {
             "type": "OCR",
             "param": {
-                "roi": [80, 530, 560, 200],
+                "roi": [
+                    80,
+                    530,
+                    560,
+                    200
+                ],
                 "expected": [
                     "受け取る(.+)を選んでください",
                     "P.?ドリンクを受け取らないで次へ進みます"
@@ -974,11 +1133,95 @@
     },
     "ProduceChooseCardRewardFlag": {
         "recognition": {
-            "type": "TemplateMatch",
+            "type": "Or",
             "param": {
-                "roi": [75, 500, 570, 250],
-                "template": ["produce/choose_cards.png"],
-                "threshold": 0.7
+                "any_of": [
+                    {
+                        "recognition": "TemplateMatch",
+                        "roi": [
+                            75,
+                            500,
+                            570,
+                            250
+                        ],
+                        "template": [
+                            "produce/choose_cards.png"
+                        ],
+                        "threshold": 0.7
+                    },
+                    {
+                        "recognition": "And",
+                        "all_of": [
+                            {
+                                "recognition": "ColorMatch",
+                                "roi": [
+                                    80,
+                                    700,
+                                    20,
+                                    40
+                                ],
+                                "method": 4,
+                                "lower": [
+                                    [
+                                        245,
+                                        245,
+                                        245
+                                    ]
+                                ],
+                                "upper": [
+                                    [
+                                        255,
+                                        255,
+                                        255
+                                    ]
+                                ],
+                                "count": 700
+                            },
+                            {
+                                "recognition": "OCR",
+                                "roi": [
+                                    240,
+                                    1055,
+                                    250,
+                                    80
+                                ],
+                                "expected": [
+                                    "受け取る",
+                                    "领取",
+                                    "領取"
+                                ]
+                            },
+                            {
+                                "recognition": "OCR",
+                                "roi": [
+                                    40,
+                                    1070,
+                                    180,
+                                    60
+                                ],
+                                "expected": [
+                                    "カード除去",
+                                    "卡牌移除",
+                                    "卡牌除去"
+                                ]
+                            },
+                            {
+                                "recognition": "OCR",
+                                "roi": [
+                                    550,
+                                    1070,
+                                    120,
+                                    60
+                                ],
+                                "expected": [
+                                    "再抽選",
+                                    "重新抽选",
+                                    "重新抽選"
+                                ]
+                            }
+                        ]
+                    }
+                ]
             }
         },
         "action": {
@@ -1416,6 +1659,8 @@
             "[JumpBack]ProduceDisconnectError",
             "[JumpBack]ProduceDisconnectTitle",
             "[JumpBack]ProduceDisconnectHome",
+            "ProduceHIFSelectionHomeConfirm",
+            "ProduceHIFSelectionComplete",
             "ProduceMemoryFlag",
             "ProduceFinished",
             "ProduceBackHome",

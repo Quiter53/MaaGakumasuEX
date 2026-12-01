@@ -19,7 +19,9 @@ class ProduceLoadCardLists(CustomAction):
         from custom.produce.memory.modes import initialize
         from custom.policy_experiment import configure
 
-        configure(context)
+        if configure(context, params=getattr(argv, "custom_action_param", None)) is False:
+            context.tasker.post_stop()
+            return False
 
         try:
             initialize(context)

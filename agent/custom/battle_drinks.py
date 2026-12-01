@@ -715,7 +715,7 @@ class BattleDrinkSession:
             from .policy_experiment import current as experiment_session
 
             experiment = experiment_session(context)
-            if experiment is not None:
+            if experiment is not None and not getattr(experiment, "continuous", False):
                 experiment.invalidate_battle(context, "EX 已提交饮料操作，实验未跟踪其状态变化")
             self.move_source = title or ""
             try:
@@ -731,6 +731,8 @@ class BattleDrinkSession:
                 after = context.tasker.controller.post_screencap().wait().get()
                 after_slots = self.occupied(context, after)
                 if len(after_slots) >= len(slots):
+                    if experiment is not None and getattr(experiment, "continuous", False):
+                        experiment.stop(context, "已点击饮料使用，但库存减少未确认")
                     if self.close_detail(context, wait_playable):
                         self.deferred[index] = True
                         logger.warning("未确认饮料消耗，本回合不重复点击，继续出牌")
@@ -738,6 +740,8 @@ class BattleDrinkSession:
                     raise RuntimeError("喝药后持有数量未减少且无法恢复出牌页")
             finally:
                 self.move_source = None
+            if experiment is not None and getattr(experiment, "continuous", False):
+                experiment.action_receipt(context, "drink", name=CATALOG[key]["jp"] if key else title, confirmed=True)
             self.inventory.clear()
             self.deferred.clear()
             self.inspection_streak = 0

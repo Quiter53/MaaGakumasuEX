@@ -119,3 +119,39 @@ def test_real_owned_deck_page_is_not_a_battle_hand(actual_replay):
     result = actual_replay['owned-drawer-24.png']
     assert not result['complete'] and result['slots'] == []
     assert '0 个槽位' in result['error']
+def test_verified_detail_tolerates_one_small_title_typo_only_for_unique_long_family():
+    catalog = [{'name': '手書きのメッセージ'}, {'name': '手書きのメッセージ+'}]
+    assert hand.detail_title_agrees('手書きのメッセージャ', '手書きのメッセージ+', catalog)
+    assert not hand.detail_title_agrees('手書きのメッセージャ', '手書きのメッセージ+',
+                                      catalog + [{'name': '手書きのメッセージュ'}])
+    assert not hand.detail_title_agrees('眠汽', '眠気', [{'name': '眠気'}])
+    assert not hand.detail_title_agrees('手書きの別メッセージャ', '手書きのメッセージ+', catalog)
+    assert hand.detail_title_agrees('手書きのメッセーシ', '手書きのメッセージ+', catalog, covered=True)
+    assert not hand.detail_title_agrees('手書きのメッセーシ', '手書きのメッセージ+', catalog)
+
+
+def test_selected_tooltip_crosschecks_kana_voicing_without_guessing_other_letters():
+    catalog = [{'name': 'ゆめみごこち'}, {'name': 'ゆめみごこち+'}]
+    assert hand.detail_title_agrees('ゆめみごご', 'ゆめみごこち+', catalog, covered=True)
+    assert not hand.detail_title_agrees('ゆめみごご', 'ゆめみごこち+', catalog)
+    assert not hand.detail_title_agrees('ゆめみごご', 'ゆめみごこち+', catalog + [{'name': 'ゆめみこころ'}], covered=True)
+    assert not hand.detail_title_agrees('ゆめみあご', 'ゆめみごこち+', catalog, covered=True)
+def test_fragmented_upgrade_suffix_stays_on_its_title_line():
+    lines = [{'text':'虹色ドリーマ','bbox':[10,8,141,35]}, {'text':'+','bbox':[159,16,169,28]},
+             {'text':'SELECT','bbox':[30,50,120,72]}]
+    result = hand.join_title_fragments(lines)
+    assert [row['text'] for row in result] == ['虹色ドリーマ+', 'SELECT']
+    assert result[0]['bbox'] == [10,8,169,35]
+    catalog = [{'name':'虹色ドリーマー'}, {'name':'虹色ドリーマー+'}]
+    assert hand.detail_title_agrees('虹色ドリーマ十', '虹色ドリーマー+', catalog)
+    assert hand._resolve_title([line('虹色ドリーマ十')], catalog, 720)[0] is None
+
+
+def test_occluded_last_glyph_requires_edge_evidence_and_unique_intact_prefix():
+    catalog = [{'name': 'オトメゴコロ'}, {'name': 'オトメゴコロ+'}]
+    assert hand.detail_title_agrees('オトメゴニ', 'オトメゴコロ+', catalog, covered=True, clipped_right=True)
+    assert not hand.detail_title_agrees('オトメゴニ', 'オトメゴコロ+', catalog, covered=True)
+    assert not hand.detail_title_agrees('オトメゴニ', 'オトメゴコロ+', catalog, clipped_right=True)
+    assert not hand.detail_title_agrees('オトメゴニ', 'オトメゴコロ+', catalog + [{'name': 'オトメゴハン'}],
+                                      covered=True, clipped_right=True)
+    assert not hand.detail_title_agrees('眠汽', '眠気', [{'name': '眠気'}], covered=True, clipped_right=True)

@@ -189,7 +189,7 @@ def read_hif_start(context, image):
             "ProduceRecognitionPoint": {
                 "recognition": "OCR",
                 "roi": [200, 1010, 350, 170],
-                "expected": ["^プロデュース開始$", "^开始培育$", "^開始培育$"],
+                "expected": ["^プロデュース開始$", "^开始培育$", "^開始培育$", r"^H\.?I\.?F\.?本戦へ$"],
             }
         },
     )
@@ -198,8 +198,33 @@ def read_hif_start(context, image):
     for row in button.filtered_results or []:
         text = re.sub(r"\s+", "", str(row.text))
         x, y, w, h = row.box
-        if text in ("プロデュース開始", "开始培育", "開始培育") and 220 <= x <= 500 and 1030 <= y <= 1160 and w >= 80:
+        if text.replace('.', '') in ("プロデュース開始", "开始培育", "開始培育", "HIF本戦へ") and 220 <= x <= 500 and 1030 <= y <= 1160 and w >= 80:
             return list(row.box)
+    return None
+
+
+def read_hif_qualifier_result(context, image):
+    """Saved qualifier memory page, before the separate main-event entry."""
+    if not reference_frame(image):
+        return None
+    checks = (
+        ([0, 0, 280, 110], ["^開始確認$"]),
+        ([0, 540, 590, 75], ["^選択中の選抜試験メモリー$"]),
+        ([200, 1030, 350, 110], [r"^H\.?I\.?F\.?本戦へ$"]),
+    )
+    if all(_ocr(context, image, roi, expected) for roi, expected in checks):
+        return [35, 1170, 100, 95]
+    return None
+
+
+def read_hif_qualifier_home_dialog(context, image):
+    if not reference_frame(image):
+        return None
+    if (_ocr(context, image, [30, 720, 640, 100], ["^ホーム移動確認$"])
+            and _ocr(context, image, [40, 820, 610, 80], [r"^ホームに移動しますか[?？]$"])):
+        rows = _ocr(context, image, [380, 1115, 255, 90], ["^OK$"])
+        if len(rows) == 1:
+            return list(rows[0].box)
     return None
 
 
@@ -630,17 +655,7 @@ def read_hif_change(context, image):
     )
     if not row:
         return None
-    prompt = context.run_recognition(
-        "ProduceRecognitionPoint",
-        image,
-        pipeline_override={
-            "ProduceRecognitionPoint": {
-                "recognition": "OCR",
-                "roi": [70, 270, 590, 130],
-                "expected": ["チェンジ.*獲得.*スキルカード.*選"],
-            }
-        },
-    )
+    prompt = context.run_recognition("ProduceHIFChangeRewardHeader", image)
     return [item["box"] for item in row] if prompt and prompt.hit else None
 
 
@@ -742,7 +757,39 @@ def read_outing_choices(context, image):
     # Collect all three rows, including three instances of the SAME template.
     from .reco.options_fallback import read_fallback_options
 
-    return read_fallback_options(context, image)
+    rows = read_fallback_options(context, image)
+    if rows:
+        return rows
+    # The trouble badge overlaps the middle neutral button and invalidates its
+    # whole-button template. Bind its text row to two unobscured template rows;
+    # do not reduce the template threshold or infer a third coordinate.
+    detail = context.run_recognition("ProduceWorkOptionsTemplate", image, pipeline_override={
+        "ProduceWorkOptionsTemplate": {"template": "produce/choose_null.png", "threshold": .84}})
+    anchors = [list(row.box) for row in getattr(detail, "all_results", []) if row.score >= .84]
+    # Selection replaces a neutral row with an orange fill and dims the other
+    # rows. Its full-width fill is independent of the overlapping corner badge.
+    pixels = image[640:960, 220:540, :3].astype(np.int16)
+    b, g, r = pixels[:, :, 0], pixels[:, :, 1], pixels[:, :, 2]
+    active = ((r >= 240) & (g >= 120) & (g <= 190) & (b <= 110)).mean(axis=1) > .7
+    edges = np.diff(np.r_[False, active, False].astype(np.int8))
+    for top, bottom in zip(np.flatnonzero(edges == 1), np.flatnonzero(edges == -1)):
+        if 55 <= bottom - top <= 100:
+            anchors.append([52, 640 + int(top), 616, int(bottom - top)])
+    if len(anchors) < 2:
+        return []
+    texts = _ocr(context, image, [80, 650, 400, 300], [".*"])
+    texts = [row for row in texts if 80 <= row.box[0] <= 180 and 20 <= row.box[3] <= 60
+             and row.box[2] >= 40 and len(normalize_label(row.text)) >= 2]
+    texts.sort(key=lambda row: row.box[1])
+    centers = [int(row.box[1] + row.box[3] / 2) for row in texts]
+    if len(centers) != 3 or any(not 80 <= b - a <= 125 for a, b in zip(centers, centers[1:])):
+        return []
+    matched = [any(abs(y + h / 2 - center) <= 8 for x, y, w, h in anchors) for center in centers]
+    if sum(matched) < 2:
+        return []
+    left = round(sum(box[0] for box in anchors) / len(anchors))
+    width = round(sum(box[2] for box in anchors) / len(anchors))
+    return [("null", [left, center - 40, width, 80], float(row.score)) for center, row in zip(centers, texts)]
 
 
 def schedule_choice(strategy):

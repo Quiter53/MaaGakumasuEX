@@ -156,11 +156,42 @@
         {
           "name": "HIF",
           "option": [
-            "「HIF」类型"
+            "「HIF」类型",
+            "出牌与选牌策略"
           ]
         }
       ],
       "label": "$培育难度"
+    },
+    "出牌与选牌策略": {
+      "type": "select",
+      "default_case": "EX",
+      "label": "$出牌与选牌策略",
+      "description": "$出牌与选牌策略说明",
+      "cases": [
+        {
+          "name": "EX",
+          "label": "$EX",
+          "pipeline_override": {
+            "Produce": {
+              "custom_action_param": {
+                "policy_engine": "ex"
+              }
+            }
+          }
+        },
+        {
+          "name": "auto-gakumas",
+          "label": "$auto-gakumas（实验）",
+          "pipeline_override": {
+            "Produce": {
+              "custom_action_param": {
+                "policy_engine": "auto_gakumas"
+              }
+            }
+          }
+        }
+      ]
     },
     "「初」难度": {
       "type": "select",

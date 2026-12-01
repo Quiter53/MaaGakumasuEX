@@ -25,7 +25,8 @@ def ocr_result(*texts):
 
 @pytest.mark.parametrize("text,expected", [("０", 0), ("299,677", 299677), (" 1071 ", 1071),
                                           ("29,9677", None), ("1 2", None), ("HP1", None),
-                                          ("1/40", None), ("-1", None), ("10000000", None)])
+                                          ("1/40", None), ("-1", None), ("10000000", None),
+                                          ("0.", 0), ("1.2", None)])
 def test_number_preserves_one_value(text, expected):
     assert hud.integer_line(ocr_result(text), 9999999) == expected
 
@@ -44,12 +45,14 @@ def test_animated_background_text_does_not_hide_a_numeric_field():
     assert hud.integer_line(ocr_result('13', '12', 'noise'), 99999) is None
 
 
-def test_native_and_scaled_must_agree():
+def test_located_line_recognition_supplies_the_number():
     ocr = Mock()
-    ocr.recognize_array.side_effect = [ocr_result("21"), ocr_result("27")]
+    ocr.recognize_array.return_value = ocr_result('27')
     value, evidence = hud.read_number(ocr, np.zeros((1280, 720, 3), np.uint8), hud.HP_ROI, 99)
-    assert value is None
-    assert evidence["native"]["lines"][0]["text"] == "21"
+    assert value == 27
+    assert evidence['line_recognition']['lines'][0]['text'] == '27'
+    assert ocr.recognize_array.call_args.kwargs == {'only_rec': True}
+    assert ocr.recognize_array.call_count == 1
 
 
 def test_missing_frame_never_calls_ocr():
@@ -92,10 +95,40 @@ def actual_replay(tmp_path_factory):
 @pytest.mark.parametrize("relative,expected", [
     ("fixtures/card_rules/stuck-game.png", (1, 1071, 299677)),
     ("fixtures/hand/20260813-215954-231-battle.png", (2, 22, 204)),
+    ("fixtures/hif-selection-route/exam1-turn1.png", (9, 7, 0)),
+    ("fixtures/hif-selection-route/exam1-turn2.png", (9, 18, 78)),
+    ("fixtures/hif-selection-route/exam1-turn3.png", (9, 26, 157)),
+    ("fixtures/hif-selection-route/exam1-turn4-memory.png", (18, 34, 397)),
+    ("fixtures/hif-selection-route/exam1-turn6.png", (16, 39, 1241)),
+    ("fixtures/hif-selection-route/exam2-five-digit-score.png", (40, 0, 15547)),
+    ("fixtures/hif-selection-route/selection3-exam1-final-ready.png", (9, 7, 0)),
+    ("fixtures/hif-policy-frame/hiro125-first-turn.png", (7, 13, 0)),
 ])
 def test_actual_exam_numbers(actual_replay, relative, expected):
     result = actual_replay[relative]
     assert (result["stamina"], result["genki"], result["score"]) == expected
+
+
+@pytest.mark.parametrize('turn', (1, 2))
+def test_selection_remaining_turns_are_observed(actual_replay, turn):
+    assert actual_replay[f'fixtures/hif-selection-route/exam1-turn{turn}.png']['remaining'] == 11-turn
+
+
+def test_added_turn_pill_is_included(actual_replay):
+    result = actual_replay['fixtures/hif-selection-route/exam2-extra-turn.png']
+    assert result['remaining'] == 11
+    assert result['evidence']['remaining']['base'] == 10
+    assert result['evidence']['remaining']['bonus'] == 1
+
+
+@pytest.mark.parametrize('relative,expected', [
+    ('fixtures/hif-selection-route/selection3-exam1-final-ready.png', {'motivation': 6}),
+    ('fixtures/hif-selection-route/selection3-exam1-after-tea.png', {'motivation': 6}),
+    ('fixtures/hif-selection-route/selection3-exam1-after-smile.png', {'motivation': 6, 'goodImpressionTurns': 2}),
+    ('fixtures/hif-policy-frame/hiro125-first-turn.png', {'motivation': 12, 'goodImpressionTurns': 6}),
+])
+def test_logic_status_counters_use_720p_slots(actual_replay, relative, expected):
+    assert actual_replay[relative]['logic_buffs'] == expected
 
 
 @pytest.mark.parametrize("index", range(8))
@@ -116,8 +149,20 @@ if __name__ == '__main__':
     from auto_gakumas_frames import MaaOCR
     reader = MaaOCR(ROOT / 'assets/resource/base')
     cases = ['fixtures/card_rules/stuck-game.png', 'fixtures/hand/20260813-215954-231-battle.png',
+             'fixtures/hif-policy-frame/hiro125-first-turn.png',
              'datasets/video-eval-20261025/VRT-g5GMTyk/055.png']
     cases.extend(f'fixtures/support-hud/case-{index}.png' for index in range(8))
+    cases.extend(f'fixtures/hif-selection-route/exam1-turn{turn}.png' for turn in (1, 2))
+    cases.extend('fixtures/hif-selection-route/' + name for name in
+                 ('exam1-turn3.png', 'exam1-turn4-memory.png', 'exam1-turn6.png'))
+    cases.append('fixtures/hif-selection-route/exam2-extra-turn.png')
+    cases.append('fixtures/hif-selection-route/exam2-five-digit-score.png')
+    cases.append('fixtures/hif-selection-route/selection3-exam1-final-ready.png')
+    cases.extend('fixtures/hif-selection-route/' + name for name in
+                 ('selection3-exam1-after-tea.png', 'selection3-exam1-after-smile.png'))
     results = {relative: hud.read_hif_hud(np.asarray(Image.open(Path(sys.argv[1]) / relative).convert('RGB')), reader)
                for relative in cases}
+    for relative in cases:
+        pixels = np.asarray(Image.open(Path(sys.argv[1]) / relative).convert('RGB'))
+        results[relative]['logic_buffs'] = hud.read_logic_buffs(pixels, reader)[0]
     Path(sys.argv[2]).write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding='utf-8')

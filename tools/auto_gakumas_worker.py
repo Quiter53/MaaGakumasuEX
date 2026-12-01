@@ -9,13 +9,14 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
-from contextlib import redirect_stdout
+from contextlib import nullcontext, redirect_stdout
 import hashlib
 import importlib
 import json
 from pathlib import Path
 import sys
 import time
+import unicodedata
 from types import SimpleNamespace
 from typing import Any
 
@@ -195,6 +196,7 @@ def load_upstream(source: Path) -> SimpleNamespace:
         known_p_items=planner._KNOWN_STAGE_P_ITEMS,
         resolve_memory_meta=guides.resolve_card_family_meta,
         build_battle_config=planner.build_live_battle_config,
+        planner_module=planner,
     )
 
 
@@ -214,6 +216,12 @@ class PolicyWorker:
         self.pending = None
         self.battle_started = False
         self.sequence = 0
+        self._continuous_stage = None
+        self._battle_id = None
+        self._confirmed_action_count = 0
+        self._drawn_upgrade_count = 0
+        self._generated_ssr_pending = None
+        self._upgrade_hand_observation = False
 
     def close(self):
         if self.agent is not None:
@@ -222,6 +230,14 @@ class PolicyWorker:
             self.db.close()
         self.agent = self.db = self.tracker = self.loadout = self.pending = None
         self.battle_started = False
+        self._continuous_stage = None
+        self._battle_id = None
+        self._confirmed_action_count = 0
+        self._stage_model_digest = None
+        self._upgrade_hand_observation = False
+        self._drawn_upgrade_count = 0
+        self._generated_ssr_pending = None
+        self.__dict__.pop('_frame_reader', None)
 
     def _card(self, cid: Any) -> dict:
         cid = require_int(cid, "card_id", 1)
@@ -234,14 +250,14 @@ class PolicyWorker:
         if self.pending is not None:
             raise BridgeError("pending_action", "Resolve the pending decision before replacing the loadout")
         loadout = require_object(request.get("loadout"), "loadout", LOADOUT_FIELDS)
-        if loadout["scenario_id"] not in ("hif", "hif_honsen"):
-            raise BridgeError("unsupported_scenario", "Only HIF honsen is supported by this experimental bridge")
+        if loadout["scenario_id"] not in ("hif", "hif_honsen", "hif_selection"):
+            raise BridgeError("unsupported_scenario", "Only explicit HIF selection/honsen stages are supported")
         if loadout["plan"] not in ("sense", "logic"):
             raise BridgeError("unsupported_plan", "Live anomaly state is not completely mapped; use sense or logic")
         require_int(loadout["p_idol_id"], "p_idol_id", 1)
         validate_stats(loadout["idol_stats"])
         require_list(loadout["deck_ids"], "deck_ids", nonempty=True)
-        require_list(loadout["p_items"], "p_items", nonempty=True)
+        require_list(loadout["p_items"], "p_items", nonempty=loadout['scenario_id'] != 'hif_selection')
         for key in ("card_memory_hooks", "card_customizations"):
             require_object(loadout[key], key)
         for key in ("memory_slots", "memory_passives"):
@@ -252,6 +268,13 @@ class PolicyWorker:
             self.api = self.loader(self.source)
         db = self.api.DB(str(self.source / "gakumas_library.db"))
         try:
+            from auto_gakumas_state import validate_customizations, validate_stage, validate_support_items
+            validate_support_items(loadout.get('observed_support_items', []))
+            if loadout.get('stage') is not None:
+                validate_stage(loadout['stage'])
+                if loadout['stage']['scenario_id'] != loadout['scenario_id']:
+                    raise BridgeError('session_mismatch', 'stage and loadout scenario_id differ')
+            loadout = dict(loadout, card_customizations=validate_customizations(db, loadout['card_customizations']))
             idol = db.get_p_idol_by_id(loadout["p_idol_id"])
             if not idol or idol.get("plan") != loadout["plan"]:
                 raise BridgeError("invalid_idol", "p_idol_id is unknown or disagrees with plan")
@@ -288,6 +311,15 @@ class PolicyWorker:
                                 "rank_cards ranks candidates only; it does not reproduce reward-screen reroll/skip logic"]}
 
     def _battle(self, request: dict) -> dict:
+        from auto_gakumas_state import explicit_battle_model
+        stage = self._continuous_stage
+        if stage is None and self.loadout['scenario_id'] == 'hif_selection':
+            raise BridgeError('missing_stage', 'HIF selection cannot use the honsen multiplier defaults')
+        context = explicit_battle_model(self, request['observation'], stage) if stage else nullcontext()
+        with context:
+            return self._battle_impl(request)
+
+    def _battle_impl(self, request: dict) -> dict:
         if self.pending is not None:
             raise BridgeError("pending_action", "Report executed/confirmed=false before requesting another decision")
         raw = require_object(request.get("observation"), "observation", OBSERVATION_FIELDS)
@@ -349,7 +381,8 @@ class PolicyWorker:
         if not self.battle_started:
             # Compile once before training: the upstream HIF builder can append
             # a character Legend card or round-2 item even with a nonempty list.
-            compiled = self.api.build_battle_config(
+            build_config = self.api.planner_module.build_live_battle_config if self._continuous_stage else self.api.build_battle_config
+            compiled = build_config(
                 db=self.db, deck_card_ids=self.loadout["deck_ids"], equipped_p_items=self.loadout["p_items"],
                 p_idol_id=self.loadout["p_idol_id"], plan=self.loadout["plan"], scenario_id=self.loadout["scenario_id"],
                 card_memory_hooks=self.loadout["card_memory_hooks"], card_customizations=self.loadout["card_customizations"],
@@ -377,7 +410,8 @@ class PolicyWorker:
         decision_id = f"battle-{self.sequence}"
         self.pending = (decision_id, selected)
         return {"choice_id": choice, "decision_id": decision_id, "reason": reason, "debug": debug,
-                "action": selected.model_dump()}
+                "action": selected.model_dump(), "engine": "auto_gakumas",
+                "state_corrections": getattr(self, '_state_corrections', {})}
 
     def _executed(self, request: dict) -> dict:
         require_object(request, "executed request", ("decision_id", "choice_id", "confirmed"))
@@ -386,12 +420,54 @@ class PolicyWorker:
         if self.pending is None or self.pending[0] != request["decision_id"] or self.pending[1].choice_id != request["choice_id"]:
             raise BridgeError("stale_action", "Executed action does not match the outstanding decision")
         if request["confirmed"]:
-            self.agent.notify_battle_action(self.pending[1])
+            if self._continuous_stage:
+                from auto_gakumas_state import commit_action
+                result = commit_action(self, self.pending[1])
+            else:
+                self.agent.notify_battle_action(self.pending[1])
+                result = {"advanced": True}
+        else:
+            result = {"advanced": False}
         self.pending = None
-        return {"advanced": request["confirmed"]}
+        return result
+
+    def _action_receipt(self, request):
+        if type(request.get('confirmed')) is not bool:
+            raise BridgeError('invalid_receipt', 'confirmed must be an explicit boolean')
+        if not request['confirmed']:
+            return {'advanced': False}
+        if self.pending is not None:
+            raise BridgeError('pending_action', 'Resolve the outstanding card decision before an external action receipt')
+        if not self._continuous_stage or not self.battle_started:
+            raise BridgeError('missing_battle_state', 'Observe the pre-action battle frame before recording an external action')
+        if request.get('battle_id', self._battle_id) != self._battle_id:
+            raise BridgeError('stale_action', 'Receipt belongs to another battle')
+        kind, payload = request.get('kind'), {}
+        if kind == 'drink':
+            name = ''.join(unicodedata.normalize('NFKC', str(request.get('name', ''))).split())
+            matches = [drink for drink in self.agent.battle_planner._sim.available_drinks
+                       if ''.join(unicodedata.normalize('NFKC', drink.name).split()) == name]
+            ids = {drink.drink_id for drink in matches}
+            if len(ids) != 1:
+                raise BridgeError('unknown_drink', 'Confirmed drink name does not identify the current inventory')
+            payload = {'drink_id': ids.pop()}
+            action_type = 'use_drink'
+        elif kind == 'skip':
+            action_type = 'end_turn'
+        else:
+            raise BridgeError('invalid_receipt', 'kind must be drink or skip')
+        action = self.api.Action(choice_id=0, action_type=action_type, description='confirmed external action',
+                                 bbox={'xmin': 0, 'ymin': 0, 'xmax': 1, 'ymax': 1}, payload=payload)
+        from auto_gakumas_state import commit_action
+        return commit_action(self, action)
+
+    def battle_finished(self) -> bool:
+        sim = self.agent.battle_planner._sim if self.agent is not None else None
+        return bool(self.battle_started and self.pending is None and self._confirmed_action_count > 0
+                    and sim is not None and sim.turns_remaining == 0)
 
     def _rank_cards(self, request: dict) -> dict:
-        if self.battle_started:
+        if self.battle_started and not self.battle_finished():
             raise BridgeError("invalid_scene", "Reset battle before ranking acquisition cards")
         candidates = require_list(request.get("candidates"), "candidates", nonempty=True)
         removal = request.get("for_removal", False)
@@ -417,10 +493,41 @@ class PolicyWorker:
         ranked.sort(key=lambda row: row["score"], reverse=True)
         return {"ranking": ranked, "choice_id": ranked[0]["candidate_id"], "score_kind": "upstream_heuristic_card_rank"}
 
+    def reward_decision(self, candidates, controls):
+        """Use the pinned reward policy with only controls verified on this page."""
+        require_object(controls, 'reward_controls', ('week', 'reroll_remaining', 'reroll_attempts'))
+        week = require_int(controls['week'], 'reward_controls.week', 1, 20)
+        remaining = require_int(controls['reroll_remaining'], 'reward_controls.reroll_remaining', 0, 99)
+        attempts = require_int(controls['reroll_attempts'], 'reward_controls.reroll_attempts', 0, 3)
+        # Validate identities and keep the score table for the decision log.
+        ranked = self._rank_cards({'candidates': candidates})
+        actions = [self.api.Action(choice_id=c['candidate_id'], action_type='pick_option', bbox=c['bbox'],
+                   description=c['desc'], payload={'card_id': c['card_id'], 'name': c['title'], 'title': c['title']})
+                   for c in candidates]
+        reroll_id = max(c['candidate_id'] for c in candidates) + 1
+        if remaining > 0 and attempts < 3:
+            actions.append(self.api.Action(choice_id=reroll_id, action_type='pick_option', description='再抽選',
+                           bbox={'xmin': 555, 'ymin': 1070, 'xmax': 665, 'ymax': 1120}, payload={'name': '再抽選'}))
+        obs = self.api.Observation(scene_type='card_reward', plan=self.loadout['plan'], week=week,
+                                   raw_text='スキルカードを選択')
+        # The EX controller owns the verified counter. A changed preview must
+        # not reset the upstream attempt count or invent another free reroll.
+        self.agent._last_reward_sig = tuple((a.choice_id, str(a.payload.get('name') or ''),
+                                             a.payload.get('card_id'), None) for a in actions)
+        self.agent._reward_reroll_attempts = attempts
+        decision = self.agent._decide_card_reward(actions, obs, self.loadout['p_idol_id'])
+        action = 'reroll' if decision.choice_id == reroll_id else 'card'
+        if action == 'reroll' and not (remaining > 0 and attempts < 3):
+            raise BridgeError('invalid_reward_action', '当前页面没有已确认的再抽选次数')
+        if action == 'card' and decision.choice_id not in {c['candidate_id'] for c in candidates}:
+            raise BridgeError('invalid_reward_action', '拿卡策略返回了未提供的按钮')
+        return {**ranked, 'choice_id': decision.choice_id if action == 'card' else None,
+                'reward_action': action, 'reason': decision.reason, 'score_kind': 'upstream_reward_decision'}
+
     def dispatch(self, request: dict) -> dict:
         require_object(request, "request", ("op",))
         op = request["op"]
-        if op in ("frame_battle", "frame_reward"):
+        if op in ("frame_battle", "frame_reward", "frame_observe"):
             from auto_gakumas_frames import handle_frame
 
             return handle_frame(self, request)
@@ -441,6 +548,12 @@ class PolicyWorker:
                     self.agent.reset_battle()
                 self.pending = None
                 self.battle_started = False
+                self._continuous_stage = None
+                self._battle_id = None
+                self._confirmed_action_count = 0
+                self._drawn_upgrade_count = 0
+                self._generated_ssr_pending = None
+                self._upgrade_hand_observation = False
             else:
                 raise BridgeError("invalid_request", "reset scope must be battle or session")
             return {"reset": scope}
@@ -450,6 +563,8 @@ class PolicyWorker:
             return self._battle(request)
         if op == "executed":
             return self._executed(request)
+        if op == 'action_receipt':
+            return self._action_receipt(request)
         if op == "rank_cards":
             return self._rank_cards(request)
         raise BridgeError("invalid_request", f"Unknown operation {op!r}")
@@ -466,6 +581,8 @@ class PolicyWorker:
         except Exception as exc:
             response = {"id": req_id, "ok": False, "error": {
                 "code": getattr(exc, "code", "upstream_error"), "message": str(exc), "type": type(exc).__name__}}
+            if getattr(exc, 'details', None) is not None:
+                response['error']['details'] = exc.details
         response["elapsed_ms"] = round((time.perf_counter() - started) * 1000, 3)
         return response
 

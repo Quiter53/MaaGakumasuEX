@@ -36,6 +36,18 @@ def test_same_name_cards_use_geometry():
     assert [result[i].card_id for i in range(2)] == [2, 3]
 
 
+def test_verified_hand_fills_only_missing_exact_slot_identity():
+    candidate = {'index': 2, 'name': '', 'box': [10, 20, 100, 200]}
+    verified = card('ファンサの基本')
+    assert frames.map_candidates([candidate], [verified], allow_unread_names=True)[2] is verified
+    for others in ([card('ファンサの基本', 30)], [verified, verified]):
+        with pytest.raises(ValueError):
+            frames.map_candidates([candidate], others, allow_unread_names=True)
+    candidate['name'] = '別のカード'
+    with pytest.raises(ValueError):
+        frames.map_candidates([candidate], [verified], allow_unread_names=True)
+
+
 @pytest.mark.parametrize('cards', [[], [card('別のカード')], [card('テスト'), card('テスト+')]])
 def test_unknown_or_ambiguous_mapping_rejects(cards):
     with pytest.raises(ValueError):

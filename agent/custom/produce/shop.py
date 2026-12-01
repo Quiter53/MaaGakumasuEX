@@ -119,6 +119,12 @@ class ProduceShoppingAuto(CustomAction):
         whitelist = set(lists["whitelist"]["cards"]) if lists["whitelist"]["enabled"] else set()
         replacement_section = lists.get("replacementList", {})
         replacement = set(replacement_section.get("cards", [])) if replacement_section.get("enabled") else set()
+        from custom.hif_selection_route import shop_targets
+
+        route_targets = shop_targets(context)
+        whitelist.update(route_targets)
+        blacklist.difference_update(route_targets)
+        replacement.difference_update(route_targets)
         blocked = {"drinks": [], "cards": []}
         attempts = 0
         full_retry = False
@@ -143,7 +149,7 @@ class ProduceShoppingAuto(CustomAction):
             # Re-route before scanning the four-slot consultation layout.
             return ProduceHIFIntervalShoppingAuto().run(context, argv)
         skip_delete = bool(getattr(self, "_skip_delete", False))
-        delete_enabled = self._allow_shop_delete(context)
+        delete_enabled = self._allow_shop_delete(context) and not route_targets
         if not delete_enabled:
             skip_delete = True
             logger.info("普通商店删牌已关闭，保留积分用于购物")
@@ -217,7 +223,7 @@ class ProduceShoppingAuto(CustomAction):
             if available_cards:
                 selected = max(
                     available_cards,
-                    key=self._card_purchase_key,
+                    key=lambda item: (item["name_key"] in route_targets, self._card_purchase_key(item)),
                 )
                 if needs_deck_check(selected):
                     fresh = context.tasker.controller.post_screencap().wait().get()
