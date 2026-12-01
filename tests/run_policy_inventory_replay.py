@@ -107,13 +107,26 @@ def main():
                 for name in ('home-negative.png', 'portrait-stage-light.png', 'custom106-current-effect.png'):
                     assert read_hif_round_result(context, pixels(args.fixtures / name)) is None, name
                 checks.append('round_result_resume_positive_and_three_negative_pages')
-                from auto_gakumas_inventory import schedule_state
+                from auto_gakumas_inventory import profile_state, schedule_state
+                joined_profile = {'frame_path': str(args.fixtures / 'profile-rank-number-joined.png')}
+                joined_profile['lines'] = read(joined_profile, [175, 250, 520, 255])
+                assert profile_state(db, joined_profile)[1] == {
+                    'vocal': 2502, 'dance': 1085, 'visual': 1228, 'max_stamina': 42}
                 preparation = {'frame_path': str(args.fixtures / 'preparation-day6-separator.png')}
                 preparation['lines'] = read(preparation, [20, 20, 680, 310])
                 assert schedule_state(preparation) == ({'vocal': 2502, 'dance': 1085, 'visual': 1228}, 1)
                 from custom.produce.policy_preparation import preparation_day
                 assert preparation_day(context, pixels(args.fixtures / 'preparation-day6-action.png')) == 6
                 assert preparation_day(context, pixels(args.fixtures / 'preparation-day6-separator.png')) is None
+                from custom.policy_battle import PolicyBattleReader
+                battle_reader = PolicyBattleReader(context, args.output.parent / 'battle-ready-replay')
+                headings = list(args.fixtures.glob('battle-heading-miss-*.png'))
+                assert len(headings) == 10
+                for path in headings:
+                    assert battle_reader.playable(pixels(path)), path.name
+                for path in ('home-negative.png', 'preparation-day6-action.png', 'notebook-closing.png',
+                             'battle-panels-4-effects-00.png', 'battle-panels-4-turns.png'):
+                    assert not battle_reader.playable(pixels(args.fixtures / path)), path
                 missing_day = copy.deepcopy(preparation)
                 missing_day['lines'] = [r for r in missing_day['lines'] if compact(r['text']) != '6日']
                 try:

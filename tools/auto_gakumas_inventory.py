@@ -138,7 +138,8 @@ def profile_state(db, profile):
     stats = {}
     for name, left, right in (('vocal', 190, 305), ('dance', 350, 450), ('visual', 455, 610), ('max_stamina', 625, 690)):
         values = [re.search(r'(\d+)$', compact(line['text'])) for line in lines
-                  if left <= line['box'][0] <= right and 337 <= line['box'][1] <= 365 and '%' not in line['text']]
+                  if left <= line['box'][0]+line['box'][2]/2 <= right
+                  and 335 <= line['box'][1]+line['box'][3]/2 <= 380 and '%' not in line['text']]
         values = [int(value[1]) for value in values if value]
         if len(values) != 1 or not 1 <= values[0] <= (99 if name == 'max_stamina' else 3200):
             raise ValueError(f'编成页属性未确认：{name}')
@@ -149,11 +150,14 @@ def profile_state(db, profile):
 def schedule_state(record):
     lines = record['lines']
     stats = {}
-    for key, left, right in (('vocal', 130, 200), ('dance', 310, 385), ('visual', 490, 565)):
-        values = [compact(r['text']) for r in lines if left <= r['box'][0] <= right and 255 <= r['box'][1] <= 290]
-        if len(values) != 1 or not values[0].isdigit() or not 1 <= int(values[0]) <= 3200:
+    for key, left, right in (('vocal', 130, 285), ('dance', 300, 455), ('visual', 480, 625)):
+        values = [re.search(r'(\d+)$', compact(r['text'])) for r in lines
+                  if left <= r['box'][0]+r['box'][2]/2 <= right
+                  and 270 <= r['box'][1]+r['box'][3]/2 <= 310 and '%' not in r['text']]
+        values = [int(match[1]) for match in values if match]
+        if len(values) != 1 or not 1 <= values[0] <= 3200:
             raise ValueError(f'日程当前属性未确认：{key}')
-        stats[key] = int(values[0])
+        stats[key] = values[0]
     header = compact(joined([r for r in lines if r['box'][0] < 215 and r['box'][1] < 150]))
     match = re.search(r'ラウンド([12])', header)
     if match:

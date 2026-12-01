@@ -11,7 +11,9 @@ import unicodedata
 
 import numpy as np
 
-HP_ROI = (578, 207, 65, 44)
+# The one/two-digit stamina field ends at x=626. The wider crop included
+# stage lettering to its right, concatenating e.g. 9 with 人 or 1.
+HP_ROI = (578, 207, 48, 44)
 GENKI_ROI = (610, 165, 110, 48)
 # The rotating rim pointer can enter the old crop at x=15 and OCR as a
 # leading 7 (8 -> 78). The center still contains both digits of 10..15.

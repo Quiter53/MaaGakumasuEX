@@ -43,7 +43,7 @@ def main():
          patch('maa.agent.agent_server.AgentServer.custom_recognition', register('recognition')):
         from custom.owned_deck import drawer_present
         from custom.policy_battle import PolicyBattleReader
-        from custom.policy_profile import PolicyProfileReader
+        from custom.policy_profile import PolicyProfileReader, battle_ready
         from custom.policy_inventory import PolicyInventoryReader
     report = {}
     class Capture(CustomAction):
@@ -57,8 +57,7 @@ def main():
                 return report.get('complete', False)
             import numpy as np
             original = context.tasker.controller.post_screencap().wait().get()
-            from custom.shop import ocr
-            battle = bool(ocr(context, original, [0, 0, 160, 45], ['残りターン']))
+            battle = battle_ready(context, original)
             # Compare inert corners rather than a broad match on the page title.
             def source_same(frame):
                 if battle:

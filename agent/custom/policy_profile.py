@@ -9,6 +9,15 @@ from .shop import ocr
 from .scroll import scroll_list
 
 
+def battle_ready(context, image):
+    """Use the same battle HUD and SKIP landmarks as the card controller."""
+    for name in ('ProduceRecognitionHealthFlag', 'ProduceRecognitionSkipRound'):
+        hit = context.run_recognition(name, image)
+        if not hit or not hit.hit:
+            return False
+    return True
+
+
 class PolicyProfileReader:
     def __init__(self, context, output):
         self.context = context
@@ -62,7 +71,7 @@ class PolicyProfileReader:
     def read(self):
         # The action page exposes the P notebook; the bottom paper icon is a log.
         frame = self.capture()
-        battle = bool(ocr(self.context, frame, [0, 0, 160, 45], ['残りターン']))
+        battle = battle_ready(self.context, frame)
         if battle:
             self.controller.post_click(652, 1200).wait()
             self.wait([220, 985, 120, 60], 'P手帳')
@@ -74,9 +83,9 @@ class PolicyProfileReader:
         self.settle_panel()
         schedule = self.save('schedule', self.capture(), [20, 20, 680, 310])
         self.click_text([480, 1075, 200, 80], '編成')
-        frame, _ = self.wait([450, 175, 180, 65], '本戦')
-        profile = self.save('profile', frame, [175, 250, 520, 255])
+        self.wait([450, 175, 180, 65], '本戦')
         self.settle_panel()
+        profile = self.save('profile', self.capture(), [175, 250, 520, 255])
         self.click_text([500, 550, 190, 75], '編成詳細')
         self.wait([20, 1045, 160, 75], '基本情報')
         self.settle_panel()

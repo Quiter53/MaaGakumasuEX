@@ -3,18 +3,15 @@ import time
 
 import numpy as np
 
-from .shop import ocr
 from .scroll import scroll_list
 from .drink_policy import CATALOG
 from .battle_drinks import BattleDrinkSession
-from .policy_profile import PolicyProfileReader
+from .policy_profile import PolicyProfileReader, battle_ready
 
 
 class PolicyBattleReader(PolicyProfileReader):
-    def playable(self):
-        frame = self.capture()
-        hit = self.context.run_recognition('ProduceRecognitionSkipRound', frame)
-        return bool(hit and hit.hit and ocr(self.context, frame, [0, 0, 160, 45], ['残りターン']))
+    def playable(self, frame=None):
+        return battle_ready(self.context, self.capture() if frame is None else frame)
 
     def wait_playable(self, context=None):
         for _ in range(25):
@@ -125,6 +122,7 @@ class PolicyBattleReader(PolicyProfileReader):
             drinks.append({'slot': slot, 'name': CATALOG[name]['jp'], 'playable': True})
         if slots != session.occupied(self.context, self.capture()):
             raise InterruptedError('读取期间饮料数量发生变化')
-        after = self.save('after', self.capture(), [0, 0, 720, 850])
+        frame = self.capture()
+        after = self.save('after', frame, [0, 0, 720, 850])
         return {'before': before, 'after': after, 'turns': turns, 'effects': effects,
-                'drinks': drinks, 'complete': True, 'restored': self.playable()}
+                'drinks': drinks, 'complete': True, 'restored': self.playable(frame)}
