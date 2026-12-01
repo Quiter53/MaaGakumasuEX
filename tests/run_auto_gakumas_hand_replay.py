@@ -1,20 +1,19 @@
 """Real original-ONNX/Maa OCR replay on Lab game frames, with no inputs."""
-import argparse
-import hashlib
-import json
-from pathlib import Path
 import sys
+import json
 import time
+import hashlib
+import argparse
+from pathlib import Path
 
 import numpy as np
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
+from auto_gakumas_hand import HandReadError, _slots, read_hand, selected_marker_count
 from auto_gakumas_frames import MaaOCR
-from auto_gakumas_hand import HandReadError, read_hand
 from auto_gakumas_worker import load_upstream
-
 
 EXPECTED_IDS = {
     '20260813-000157-503-battle.png': [711, 98, 742],
@@ -78,6 +77,27 @@ def main():
         print(json.dumps({'image': path.name, 'complete': row['complete'], 'seconds': row['seconds'],
                           'ids': [card['card_id'] for card in row.get('cards', [])],
                           'error': row.get('error')}, ensure_ascii=False), flush=True)
+    # The next card's NN box is 10px inside its painted edge. Read the full
+    # selected tooltips, then cross-check the partially occluded small titles.
+    from auto_gakumas_effective_cards import resolve_detail_frame
+    folder = args.fixtures / 'hif-main-inventory'
+    frame = np.asarray(Image.open(folder / 'overlap-glyph-hand.png').convert('RGB'))
+    owned = json.loads((folder / 'overlap-glyph-deck.json').read_text('utf-8'))
+    effective = {}
+    for index, slot in enumerate(_slots(ocr, frame)):
+        detail = np.asarray(Image.open(folder / f'overlap-glyph-detail-{index}.png').convert('RGB'))
+        assert selected_marker_count(ocr, detail, slot['box']) == 1
+        effective[index], _ = resolve_detail_frame(db, owned, ocr, detail, card_box=slot['box'])
+    cards = read_hand(ocr, frame, db, 'logic', effective_rows=effective)
+    assert [card.card_id for card in cards] == [139, 23, 778, 299, 742]
+    try:
+        read_hand(ocr, frame, db, 'logic', effective_rows={**effective, 0: effective[3]})
+    except HandReadError:
+        pass
+    else:
+        raise AssertionError('Wrong selected card family accepted')
+    records.append({'image': 'overlap-glyph-hand.png', 'complete': True,
+                    'cards': [card.model_dump() for card in cards], 'wrong_family_rejected': True})
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps({'passed': True, 'records': records, 'inputs_sent': 0, 'model_sha256': model_sha},
                                      ensure_ascii=False, indent=2), encoding='utf-8')

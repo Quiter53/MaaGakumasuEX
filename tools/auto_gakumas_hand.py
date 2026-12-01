@@ -221,8 +221,12 @@ def read_hand(ocr, rgb, db, plan, *, effective_rows=None):
         if supplied is not None:
             def matches_detail(line):
                 observed, full = title_key(line['text']), title_key(supplied['name'])
+                # NN boxes locate cards, not the exact painted edge. A clipped
+                # glyph can end several pixels before that box. Use the same
+                # glyph-sized space as the upgrade-suffix visibility check.
+                glyph_space = max(8, (line['bbox'][3] - line['bbox'][1]) * .4)
                 return detail_title_agrees(observed, full, catalog, covered=visible_right < rgb.shape[1],
-                                           clipped_right=line['bbox'][2] >= visible_right - 2) or (
+                                           clipped_right=line['bbox'][2] + glyph_space >= visible_right) or (
                     visible_right < rgb.shape[1] and len(observed) >= 3 and full.startswith(observed))
             if not any(matches_detail(line) for line in lines):
                 raise HandReadError(f'展开详情与当前手牌名称不同（第 {index + 1} 格）', slots)
