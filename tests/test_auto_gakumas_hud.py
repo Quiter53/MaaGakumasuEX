@@ -25,7 +25,8 @@ def ocr_result(*texts):
 @pytest.mark.parametrize("text,expected", [("０", 0), ("299,677", 299677), (" 1071 ", 1071),
                                           ("29,9677", None), ("1 2", None), ("HP1", None),
                                           ("1/40", None), ("-1", None), ("10000000", None),
-                                          ("0.", 0), ("1.2", None)])
+                                          ("0.", 0), ("9,", 9), ("９，", 9), ("21,950,", 21950),
+                                          ("9,,", None), ("1.2", None), ("1,2", None)])
 def test_number_preserves_one_value(text, expected):
     assert hud.integer_line(ocr_result(text), 9999999) == expected
 
@@ -104,6 +105,7 @@ def actual_replay(tmp_path_factory):
     ("fixtures/hif-policy-frame/hiro125-first-turn.png", (7, 13, 0)),
     ("fixtures/hif-main-inventory/stamina-stage-glyph.png", (9, 13, 0)),
     ("fixtures/hif-main-inventory/rank-three-score-overlap.png", (42, 64, 13527)),
+    ("fixtures/hif-main-inventory/turn-nine-ocr-comma.png", (23, 72, 21950)),
 ])
 def test_actual_exam_numbers(actual_replay, relative, expected):
     result = actual_replay[relative]
@@ -120,6 +122,12 @@ def test_added_turn_pill_is_included(actual_replay):
     assert result['remaining'] == 11
     assert result['evidence']['remaining']['base'] == 10
     assert result['evidence']['remaining']['bonus'] == 1
+
+
+def test_turn_digit_with_trailing_ocr_punctuation(actual_replay):
+    result = actual_replay['fixtures/hif-main-inventory/turn-nine-ocr-comma.png']
+    assert result['remaining'] == 9
+    assert result['evidence']['remaining']['line_recognition']['text'] == '9,'
 
 
 @pytest.mark.parametrize('name', ['turn8-rim-pointer.png', 'portrait-stage-light.png'])
@@ -167,7 +175,7 @@ if __name__ == '__main__':
     cases.append('fixtures/hif-selection-route/exam2-five-digit-score.png')
     cases.extend('fixtures/hif-main-inventory/' + name for name in
                  ('turn8-rim-pointer.png', 'portrait-stage-light.png', 'stamina-stage-glyph.png',
-                  'rank-three-score-overlap.png'))
+                  'rank-three-score-overlap.png', 'turn-nine-ocr-comma.png'))
     cases.append('fixtures/hif-selection-route/selection3-exam1-final-ready.png')
     cases.extend('fixtures/hif-selection-route/' + name for name in
                  ('selection3-exam1-after-tea.png', 'selection3-exam1-after-smile.png'))

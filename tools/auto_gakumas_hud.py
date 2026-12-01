@@ -75,9 +75,10 @@ def integer_line(result, maximum):
         # These crops contain only one numeric field. Ignore nonnumeric OCR
         # from the animated background. A numeric-context O is zero.
         text = text.strip('♡♥❤\ufe0f ').replace('O', '0').replace('o', '0')
-        # These fields display integers. An OCR sentence dot after the last
-        # digit is decoration; an internal decimal separator remains invalid.
-        text = re.sub(r'(?<=\d)[.。]$', '', text)
+        # The located field displays one unsigned integer. A trailing dot or
+        # comma is OCR punctuation, not a digit or a thousands separator.
+        # Internal separators still need the explicit grouping check below.
+        text = re.sub(r'(?<=\d)[.,。，]$', '', text)
         # A fixed numeric field can include an adjacent icon or border glyph.
         # Remove only edge decoration; retain signs, %, separators and words.
         def decoration(char):

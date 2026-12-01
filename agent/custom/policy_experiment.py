@@ -116,15 +116,16 @@ class ExperimentSession:
         self.observation_wait_started = None
 
     def transient_observation(self, context, reply):
-        self.waiting_for_observation = (reply or {}).get('error', {}).get('code') == 'transient_battle_frame'
+        self.waiting_for_observation = (reply or {}).get('error', {}).get('code') in (
+            'transient_battle_frame', 'incomplete_hud')
         if not self.waiting_for_observation:
             self.observation_wait_started = None
             return False
         if self.observation_wait_started is None:
             self.observation_wait_started = time.monotonic()
-            logger.info('auto-gakumas：等待出牌效果提示结束，再读取状态')
+            logger.info('auto-gakumas：当前帧状态未读全，重新取帧确认')
         elif time.monotonic() - self.observation_wait_started >= 15:
-            self.stop(context, '出牌效果提示持续遮挡状态超过 15 秒')
+            self.stop(context, '连续 15 秒未能完整读取战斗状态')
             self.waiting_for_observation = False
         return True
 

@@ -59,8 +59,9 @@ def candidates():
             dict(name="synergy", rule_name="synergy", box=[200, 850, 150, 200])]
 
 
-def test_effect_toast_reobserves_without_playing_or_stopping(tmp_path):
-    worker = Worker({'ok': False, 'error': {'code': 'transient_battle_frame', 'message': 'wait'}})
+@pytest.mark.parametrize('code', ['transient_battle_frame', 'incomplete_hud'])
+def test_incomplete_observation_reobserves_without_playing_or_stopping(tmp_path, code):
+    worker = Worker({'ok': False, 'error': {'code': code, 'message': 'wait'}})
     session = policy.ExperimentSession({'mode': 'apply', 'continuous': True, 'strict': True}, tmp_path, worker)
     items, ctx = candidates(), context()
     assert session.choose(ctx, np.zeros((1280, 720, 3), np.uint8), items, items[0], kind='battle') is None
@@ -76,10 +77,11 @@ def test_effect_toast_reobserves_without_playing_or_stopping(tmp_path):
     assert not session.waiting_for_observation and session.observation_wait_started is None
 
 
-def test_persistent_toast_has_a_deadline(tmp_path):
+@pytest.mark.parametrize('code', ['transient_battle_frame', 'incomplete_hud'])
+def test_persistent_incomplete_observation_has_a_deadline(tmp_path, code):
     session = policy.ExperimentSession({'mode': 'apply'}, tmp_path, Worker())
     ctx = context(); ctx.tasker.post_stop = Mock()
-    reply = {'ok': False, 'error': {'code': 'transient_battle_frame'}}
+    reply = {'ok': False, 'error': {'code': code}}
     with patch.object(policy.time, 'monotonic', side_effect=[0, 16]):
         assert session.transient_observation(ctx, reply)
         assert session.transient_observation(ctx, reply)
