@@ -1,12 +1,12 @@
 """Explicit stage models and observation-authoritative continuous battle state."""
 from __future__ import annotations
 
-from contextlib import contextmanager
-import dataclasses
-import hashlib
 import json
 import math
+import hashlib
+import dataclasses
 from types import MethodType
+from contextlib import contextmanager
 
 
 def validate_stage(value):
@@ -63,7 +63,8 @@ def validate_support_items(items):
     names = set()
     for item in items:
         if (not isinstance(item, dict) or set(item) != {'name', 'evidence'}
-                or item['name'] != '寝心地は良好' or not isinstance(item['evidence'], str) or not item['evidence'].strip()
+                or item['name'] not in ('寝心地は良好', '迷子のゆくえ', '天川ラーメン巡り')
+                or not isinstance(item['evidence'], str) or not item['evidence'].strip()
                 or item['name'] in names):
             raise BridgeError('unmodeled_support_item', 'Supply a unique supported item name and observed effect evidence')
         names.add(item['name'])
@@ -71,18 +72,35 @@ def validate_support_items(items):
 
 
 def apply_support_phase(sim, items, phase, direct):
-    if phase != 'motivationIncreased' or not direct or sim.current_turn_spec().attribute != 'Da':
-        return
+    attribute = sim.current_turn_spec().attribute
     for item in items:
         # Reuse the simulator's cloned, per-battle trigger counters. A support
         # trigger in a search branch must not consume the live battle's use.
         key = 'EX:' + item['name']
         if sim.p_item_trigger_counts.get(key, 0):
             continue
+        if item['name'] == '寝心地は良好':
+            if phase != 'motivationIncreased' or not direct or attribute != 'Da':
+                continue
+            sim.p_item_trigger_counts[key] = 1
+            fresh = not sim.in_unfresh_phase
+            sim.timed_gi_gain_buffs.append((.5, 2, fresh))
+            sim.timed_mot_gain_buffs.append((.5, 2, fresh))
+            continue
+        if phase != 'startOfTurn' or attribute != 'Vo':
+            continue
+        if item['name'] == '迷子のゆくえ' and sim.stamina*2 > sim.max_stamina:
+            continue
         sim.p_item_trigger_counts[key] = 1
-        fresh = not sim.in_unfresh_phase
-        sim.timed_gi_gain_buffs.append((.5, 2, fresh))
-        sim.timed_mot_gain_buffs.append((.5, 2, fresh))
+        effects = (('motivation', 2), ('halfCostTurns', 2)) if item['name'] == '迷子のゆくえ' else (('cardUsesRemaining', 1),)
+        previous_phase = sim.phase
+        try:
+            sim.phase = 'startOfTurn'
+            for variable, value in effects:
+                sim._exec_single_action({'type': 'assignment', 'lhs': variable, 'op': '+=',
+                                         'rhs': {'type': 'number', 'value': value}})
+        finally:
+            sim.phase = previous_phase
 
 
 @contextmanager
@@ -91,7 +109,7 @@ def support_model(items):
     if not items:
         yield
         return
-    from demo.sim.battle_simulator import HeadlessBattleSimulator, DIRECT_CHANGE_PHASES
+    from demo.sim.battle_simulator import DIRECT_CHANGE_PHASES, HeadlessBattleSimulator
     original = HeadlessBattleSimulator._fire_phase
     def phase_with_support(sim, phase, **kwargs):
         direct = kwargs.get('is_direct')
@@ -165,10 +183,8 @@ def sync_observation(worker, planner, obs, legal_actions):
         instance = planner._find_or_create_card_instance(card, taken)
         effect = getattr(worker, '_observed_effects', {}).get(index)
         if effect is not None:
-            if instance.cfg.customizations:
-                raise BridgeError('unsupported_effect_overlay', '临时强化与专精组合尚未校准')
-            from auto_gakumas_effective_cards import effective_config
             from demo.sim.battle_simulator import _make_card_config
+            from auto_gakumas_effective_cards import effective_config
             original = instance.cfg
             template = _make_card_config(worker.db, effect['template_id'])
             instance.cfg = effective_config(original, template, effect['parsed_effects'], effect['name'])
@@ -187,7 +203,14 @@ def sync_observation(worker, planner, obs, legal_actions):
                 parsed = copy.deepcopy(effect['parsed_effects'])
                 parsed['cost'][0]['actions'][0]['rhs']['value'] = observed_cost
                 instance.cfg = effective_config(original, template, parsed, effect['name'])
-            instance.cfg._ex_owned_config = original
+            # Detail OCR describes the complete effective card, including its
+            # permanent customization. Do not apply customization patches a
+            # second time, or classify an unchanged customized card as a
+            # temporary upgrade. Keep the owned metadata for future draws.
+            if instance.cfg.parsed_effects == original.parsed_effects and template.card_id == original.card_id:
+                instance.cfg = original
+            else:
+                instance.cfg._ex_owned_config = original
         taken.add(instance.uid)
         hand.append(instance)
     # Simulated draws are determinizations. A predicted but unseen card stays
@@ -276,6 +299,7 @@ def generated_ssr_ids(worker):
 def reconcile_generated_ssr(worker, cards):
     """Resolve a confirmed random generation from the next complete hand."""
     from collections import Counter
+
     from auto_gakumas_worker import BridgeError
     pending = getattr(worker, '_generated_ssr_pending', None)
     if pending is None:
@@ -294,6 +318,7 @@ def reconcile_generated_ssr(worker, cards):
 def reconcile_drawn_upgrades(worker, cards):
     """Assign confirmed draw-then-upgrade effects to observed draws, not RNG guesses."""
     from collections import Counter
+
     from auto_gakumas_worker import BridgeError
     sim = worker.agent.battle_planner._sim
     reconcile_generated_ssr(worker, cards)

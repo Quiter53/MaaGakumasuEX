@@ -12,10 +12,10 @@ from custom.card_rules import sort_key as rule_sort_key
 from maa.custom_action import CustomAction
 from custom.card_visual import classify_rarity, rarity_priority, match_card_catalog, intersection_over_union
 from custom.battle_combo import NATIONAL, NationalCombo
-from custom.battle_drinks import BattleDrinkSession
-from custom.battle_followup import FollowUpSession
 from custom.battle_state import BattleStateReader
+from custom.battle_drinks import BattleDrinkSession
 from custom.frame_geometry import same_card_slot, trim_overwide_hand_box
+from custom.battle_followup import FollowUpSession
 from maa.agent.agent_server import AgentServer
 
 from . import shared
@@ -104,6 +104,11 @@ class ProduceCardsAuto(CustomAction):
         # Only skip after three fresh, agreeing hands consisting entirely of
         # held cards (including repeatedly observed finisher hints).
         if getattr(self, "_auto_policy", False):
+            from custom.policy_experiment import current
+            session = current(context)
+            if session is not None and session.waiting_for_observation and not session.failed:
+                time.sleep(.2)
+                return True
             return False
         remaining = self._drinks.turns.read(context, image)
         key = (remaining, tuple(sorted(tuple(c["box"]) for c in candidates)))
@@ -183,11 +188,11 @@ class ProduceCardsAuto(CustomAction):
         context: Context,
         argv: CustomAction.RunArg,
     ) -> bool:
-        from custom.hand_identity import hand_boxes
         from custom.battle_drinks import CardDetection
+        from custom.hand_identity import hand_boxes
+        from custom.policy_experiment import current as experiment_session
 
         from .shop import ProduceShoppingAuto
-        from custom.policy_experiment import current as experiment_session
 
         experiment = experiment_session(context)
         self._auto_policy = getattr(experiment, "controls_cards", False) is True

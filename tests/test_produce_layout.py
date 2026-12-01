@@ -23,7 +23,11 @@ def test_action_entry_exports_the_same_objects_once():
     assert entry.ProduceHIFChooseOutingAuto is options.ProduceHIFChooseOutingAuto
     from custom.produce.support import ProduceChooseRentalSupportAuto
     assert entry.ProduceChooseRentalSupportAuto is ProduceChooseRentalSupportAuto
-    assert len(entry.__all__) == len(set(entry.__all__)) == 29
+    from custom.produce.hif_idol import ProduceHIFFilterIdolAuto
+    from custom.produce.policy_preparation import ProduceHIFPreparePolicy
+    assert entry.ProduceHIFFilterIdolAuto is ProduceHIFFilterIdolAuto
+    assert entry.ProduceHIFPreparePolicy is ProduceHIFPreparePolicy
+    assert len(entry.__all__) == len(set(entry.__all__)) == 31
     for name in entry.__all__:
         assert getattr(entry, name).__module__.startswith("custom.produce.")
     # No duplicated implementations behind the compatibility entry.

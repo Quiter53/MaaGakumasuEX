@@ -12,7 +12,7 @@ public static class PolicyExperimentStatus
     {
         var path = Path.Combine(installRoot, "config", "policy_experiment.json");
         if (!File.Exists(path))
-            return (false, ExText.T("尚未配置 auto-gakumas。请安装实验附加包，并在 config/policy_experiment.json 中填写路径与当前编队。"));
+            return (false, ExText.T("尚未配置 auto-gakumas。请按实验说明运行安装器，生成策略配置。"));
         try
         {
             var config = JObject.Parse(File.ReadAllText(path));
@@ -25,7 +25,9 @@ public static class PolicyExperimentStatus
                     || !(directory ? Directory.Exists(value) : File.Exists(value)))
                     return (false, string.Format(ExText.T("auto-gakumas 的 {0} 路径未就绪，请检查 config/policy_experiment.json。"), ExText.T(label)));
             }
-            return (true, ExText.T("配置路径已确认。开始时核对当前编队与场景。"));
+            return (true, ExText.T(config["automatic_state"]?.Type == JTokenType.Boolean && (bool)config["automatic_state"]!
+                ? "已连接 auto-gakumas。HIF 本战开始后自动读取牌组、回忆和战斗状态。"
+                : "配置路径已确认。开始时核对当前编队与场景。"));
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or ArgumentException)
         {

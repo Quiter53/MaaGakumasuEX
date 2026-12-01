@@ -4,9 +4,9 @@ import re
 
 import numpy as np
 
+from .ocr_text import match_ocr_label, normalize_label
 from .reward_layout import reward_card_row
 from .frame_geometry import reference_frame
-from .ocr_text import match_ocr_label, normalize_label
 
 HIF_COURSE_LABEL = r"^(?:(Vo|Da|Vi)\s*[.．・]\s*)?(?:公開)?レッスン$"
 
@@ -138,6 +138,8 @@ def configure_hif_start_routes(context):
         updates[name] = {"next": next_nodes}
     recovery = ["[JumpBack]ProduceDisconnectError", "[JumpBack]ProduceDisconnectTitle", "[JumpBack]ProduceDisconnectHome"]
     updates["ProduceHIFChooseIdolFlag"] = {
+        "action": {"type": "DoNothing", "param": {}} if skip_idol else {
+            "type": "Custom", "param": {"custom_action": "ProduceHIFFilterIdolAuto"}},
         "next": recovery + (["ProduceChooseIdolNext"] if skip_idol else ["ProduceHIFChooseIdol", "[JumpBack]ProduceHIFChooseNextIdol"])
     }
     # The user's selected idol/custom song has already been merged into the
@@ -254,7 +256,19 @@ def read_hif_resume(context, image):
         result = context.run_recognition(name, image)
         if result and result.hit and result.best_result:
             return list(result.best_result.box)
-    return None
+    return read_hif_round_result(context, image)
+
+
+def read_hif_round_result(context, image):
+    """The round standings are a resume point, not a fresh cultivation."""
+    if image is None:
+        return None
+    rows = _ocr(context, image, [15, 75, 275, 135], ['.*'])
+    header = normalize_label(''.join(row.text for row in sorted(rows, key=lambda row: row.box[1])))
+    if not ('hif本戦' in header and re.search(r'ラウンド[12]結果', header) and '現在順位' in header):
+        return None
+    buttons = _ocr(context, image, [230, 1080, 270, 100], ['^次へ$'])
+    return list(buttons[0].box) if len(buttons) == 1 else None
 
 
 def _segments(mask):

@@ -1,17 +1,16 @@
 """Numeric HUD regressions. AUTOGAKUMAS_LAB enables real Maa image replay."""
 
-import importlib.util
-import json
 import os
-from pathlib import Path
-import subprocess
 import sys
+import json
+import subprocess
+import importlib.util
+from pathlib import Path
 from unittest.mock import Mock
 
 import numpy as np
-from PIL import Image
 import pytest
-
+from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location("auto_gakumas_hud_under_test", ROOT / "tools/auto_gakumas_hud.py")
@@ -121,6 +120,13 @@ def test_added_turn_pill_is_included(actual_replay):
     assert result['evidence']['remaining']['bonus'] == 1
 
 
+@pytest.mark.parametrize('name', ['turn8-rim-pointer.png', 'portrait-stage-light.png'])
+def test_main_round_pointer_and_stage_light(actual_replay, name):
+    result = actual_replay['fixtures/hif-main-inventory/' + name]
+    assert result['remaining'] == 9
+    assert (result['stamina'], result['genki'], result['score']) == (18, 7, 708)
+
+
 @pytest.mark.parametrize('relative,expected', [
     ('fixtures/hif-selection-route/selection3-exam1-final-ready.png', {'motivation': 6}),
     ('fixtures/hif-selection-route/selection3-exam1-after-tea.png', {'motivation': 6}),
@@ -157,6 +163,8 @@ if __name__ == '__main__':
                  ('exam1-turn3.png', 'exam1-turn4-memory.png', 'exam1-turn6.png'))
     cases.append('fixtures/hif-selection-route/exam2-extra-turn.png')
     cases.append('fixtures/hif-selection-route/exam2-five-digit-score.png')
+    cases.extend('fixtures/hif-main-inventory/' + name for name in
+                 ('turn8-rim-pointer.png', 'portrait-stage-light.png'))
     cases.append('fixtures/hif-selection-route/selection3-exam1-final-ready.png')
     cases.extend('fixtures/hif-selection-route/' + name for name in
                  ('selection3-exam1-after-tea.png', 'selection3-exam1-after-smile.png'))

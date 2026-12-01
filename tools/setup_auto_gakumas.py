@@ -2,18 +2,17 @@
 
 from __future__ import annotations
 
-import argparse
-from concurrent.futures import ThreadPoolExecutor
-import hashlib
-import json
 import os
-from pathlib import Path
-import subprocess
 import sys
-import tempfile
-import urllib.request
+import json
 import venv
-
+import hashlib
+import argparse
+import tempfile
+import subprocess
+import urllib.request
+from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor
 
 REPOSITORY = "tactfullotto/auto-gakumas"
 COMMIT = "370758b72b42d962d90edbbbd83320bf68aba4d0"
@@ -113,6 +112,35 @@ def install_environment(target: Path) -> Path:
     return python
 
 
+def configure_ex(root: Path, source: Path, python: Path) -> Path:
+    """Connect this EX checkout/package to the verified external installation."""
+    root = root.resolve()
+    worker = root / 'tools/auto_gakumas_worker.py'
+    if not worker.is_file() or not python.is_file():
+        raise ValueError('EX worker and installed Python must exist')
+    config_dir = root / 'config'
+    config_dir.mkdir(exist_ok=True)
+    path = config_dir / 'policy_experiment.json'
+    config = json.loads(path.read_text('utf-8')) if path.exists() else {}
+    if not isinstance(config, dict):
+        raise ValueError('Existing strategy config must be an object')
+    loadout = config_dir / 'policy_live_loadout.json'
+    if not loadout.exists():
+        loadout.write_text('{}\n', encoding='utf-8')
+    # Selecting EX still disables the worker. A new installation is activated
+    # only by the user's explicit task strategy selection.
+    config.setdefault('mode', 'off')
+    config.update(python=str(python.resolve()), source_dir=str(source.resolve()), worker=str(worker),
+                  loadout_path=str(loadout), automatic_state=True)
+    for key, value in (('ppo_episodes', 2000), ('ismcts_simulations', 64), ('timeout_seconds', 180)):
+        config.setdefault(key, value)
+    with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=config_dir, delete=False) as stream:
+        json.dump(config, stream, ensure_ascii=False, indent=2)
+        temporary = Path(stream.name)
+    os.replace(temporary, path)
+    return path
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
@@ -120,7 +148,10 @@ def main(argv=None) -> int:
     mode.add_argument("--verify", action="store_true", help="Verify existing source against fixed hashes; never use the network")
     parser.add_argument("--source-dir", type=Path)
     parser.add_argument("--venv-dir", type=Path)
+    parser.add_argument("--configure-ex", type=Path, help="After installation, write automatic-state config for this EX directory")
     args = parser.parse_args(argv)
+    if args.configure_ex is not None and not args.install:
+        parser.error('--configure-ex requires --install')
     pinned = manifest()
     if not args.install and not args.verify:
         print(json.dumps({"mode": "offline_plan", "repository": REPOSITORY, "commit": COMMIT,
@@ -142,6 +173,8 @@ def main(argv=None) -> int:
         parser.error("Use Python 3.12 or newer to create the experiment environment")
     install_source(source, pinned)
     python = install_environment(target)
+    if args.configure_ex is not None:
+        configure_ex(args.configure_ex, source, python)
     print(json.dumps({**verify_source(source, pinned), "python": str(python)}, indent=2))
     return 0
 

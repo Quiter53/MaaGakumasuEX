@@ -34,6 +34,7 @@ internal static class PolicyStrategyChecks
             fixture[name] = path;
         }
         fixture["source_dir"] = directory;
+        fixture["automatic_state"] = true;
         File.WriteAllText(configPath, "invalid-json");
         check(!PolicyExperimentStatus.Read(directory).PathsAvailable, "strategy malformed configuration is visible");
         File.WriteAllText(configPath, new JObject(fixture) { ["python"] = "relative-python" }.ToString());
@@ -102,13 +103,13 @@ internal static class PolicyStrategyChecks
         foreach (var property in ((JObject)task["option"]!).Properties())
             document.Option![property.Name] = property.Value.ToObject<MaaInterface.MaaInterfaceOption>()!;
         var difficulty = new MaaInterface.MaaInterfaceSelectOption { Name = "培育难度", Index = 2 };
+        var hifPolicy = new MaaInterface.MaaInterfaceSelectOption { Name = "出牌与选牌策略", Index = 0 };
         var scenarioPanel = new StackPanel();
         var scenarioItem = new DragItemViewModel(new MaaInterface.MaaInterfaceResource {
-            Name = "test-hif-policy", SelectOptions = [difficulty] });
+            Name = "test-hif-policy", SelectOptions = [difficulty, hifPolicy] });
         new TaskOptionGenerator(vm, () => { }, directory).GenerateResourceOptionPanelContent(scenarioPanel, scenarioItem);
         var scenarioWindow = new Window { Width = 700, Height = 900, Content = new ScrollViewer { Content = scenarioPanel } };
         scenarioWindow.Show(); Dispatcher.UIThread.RunJobs();
-        var hifPolicy = difficulty.SubOptions!.Single(o => o.Name == "出牌与选牌策略");
         check(hifPolicy.Index == 0, "new shared HIF option uses EX default");
         var engine = scenarioPanel.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Tag?.ToString() == "policy-engine");
         engine.SelectedIndex = 1; Dispatcher.UIThread.RunJobs();
@@ -124,11 +125,11 @@ internal static class PolicyStrategyChecks
         foreach (var index in new[] { 0, 1 })
         {
             scenario.SelectedIndex = index; Dispatcher.UIThread.RunJobs();
-            check(!scenarioPanel.GetVisualDescendants().OfType<ComboBox>().Any(c => c.Tag?.ToString() == "policy-engine"),
-                "non-HIF scenarios do not show the experiment selector " + index);
+            check(scenarioPanel.GetVisualDescendants().OfType<ComboBox>().Count(c => c.Tag?.ToString() == "policy-engine") == 1,
+                "top-level strategy selector remains visible " + index);
         }
         scenario.SelectedIndex = 2; Dispatcher.UIThread.RunJobs();
-        check(difficulty.SubOptions!.Single(o => o.Name == "出牌与选牌策略").Index == 1,
+        check(hifPolicy.Index == 1,
             "returning to HIF restores its prior engine selection");
         scenarioWindow.Close();
     }

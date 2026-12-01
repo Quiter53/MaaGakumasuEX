@@ -67,7 +67,7 @@ def close_box(context, image):
     return list(rows[0].box) if len(rows) == 1 else None
 
 
-def page_rows(context, image, *, read_names=True):
+def page_rows(context, image, *, read_names=True, allow_sections=False):
     """Use model anchors and four measured edges; geometry alone is never a tile."""
     detail = context.run_recognition("ProduceRecognitionCards", image)
     boxes = []
@@ -102,6 +102,19 @@ def page_rows(context, image, *, read_names=True):
     size = round(float(np.median([b[2] for b in anchors])))
     origin = round(float(np.median([b[0] - round((b[0] - 48) / 160) * 160 for b in anchors])))
     ys = sorted(round(float(np.median([b[1] for b in group]))) for group in groups)
+    if len(ys) >= 3:
+        # Upgrade/selection overlays can pull the first row's detector box
+        # upward. Anchor it from all observed rows, including rows below it;
+        # a forward-only correction cannot repair the first row.
+        origins = [y - round((y - ys[0]) / 153) * 153 for y in ys]
+        grid_origin = round(float(np.median(origins)))
+        if max(abs(value - grid_origin) for value in origins) <= 8:
+            for group in groups:
+                observed = round(float(np.median([b[1] for b in group])))
+                aligned = grid_origin + round((observed - grid_origin) / 153) * 153
+                for box in group:
+                    box[1] += aligned - observed
+            ys = sorted(round(float(np.median([b[1] for b in group]))) for group in groups)
     gaps = [(b - a) / round((b - a) / 153) for a, b in zip(ys, ys[1:]) if round((b - a) / 153) >= 1]
     if gaps and all(abs(g - 153) <= 8 for g in gaps):
         pitch = float(np.median(gaps))
@@ -162,8 +175,16 @@ def page_rows(context, image, *, read_names=True):
             sample = image[cy - 32 : cy + 32, cx - 32 : cx + 32, :3].copy()
             cells.append(dict(box=box, name_key=normalize_card_name(art["name"]) if art else None, pixels=sample))
         rows.append(cells)
-    if any(len(row) != 4 for row in rows[:-1]):
-        return []
+    for index, row in enumerate(rows[:-1]):
+        if len(row) == 4:
+            continue
+        bottom = max(c['box'][1]+c['box'][3] for c in row)
+        top = min(c['box'][1] for c in rows[index+1])
+        # A battle drawer separates hand/draw/discard/exhaust piles. A short
+        # row is valid only at an OCR-confirmed section boundary.
+        if not allow_sections or top-bottom < 25 or not ocr(context, image,
+                [20, bottom, 300, top-bottom], [r'(手札|山札|捨て札|除外).*\d+']):
+            return []
     return rows
 
 
@@ -288,7 +309,7 @@ class OwnedDeckReader:
             total = drawer_info(self.context, image)
             if total is None:
                 return None
-            rows = page_rows(self.context, image, read_names=False)
+            rows = page_rows(self.context, image, read_names=False, allow_sections=getattr(self, 'allow_sections', False))
             if same_page(previous, rows):
                 self._scroll_rows = rows
                 return image, total, rows

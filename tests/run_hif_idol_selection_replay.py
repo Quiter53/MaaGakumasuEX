@@ -1,11 +1,11 @@
 """Exercise HIF's actual recognition and pipeline on saved images, offline."""
+import sys
+import json
+import hashlib
 import argparse
 import dataclasses
-import hashlib
-import json
-from pathlib import Path
-import sys
 from types import SimpleNamespace
+from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
@@ -22,11 +22,11 @@ def main():
     args = parser.parse_args()
     from maa.library import Library
     Library.version()  # Select MaaFramework before AgentServer decorators import.
-    from maa.controller import CustomController
-    from maa.resource import Resource
     from maa.tasker import Tasker
     from maa.toolkit import Toolkit
-    from maa.pipeline import JCustomRecognition, JTemplateMatch
+    from maa.pipeline import JTemplateMatch, JCustomRecognition
+    from maa.resource import Resource
+    from maa.controller import CustomController
     assert '5.13.' in Library.version()
     args.output.parent.mkdir(parents=True, exist_ok=True)
     Toolkit.init_option(str(args.output.parent))
@@ -99,7 +99,8 @@ def main():
 
     # Finish the static-page task immediately after the real target click, which
     # is recorded by Offline and never sent to Windows or an emulator.
-    assert resource.override_pipeline({'ProduceHIFChooseIdol': {'next': [], 'post_wait_freezes': 0}})
+    assert resource.override_pipeline({'ProduceHIFChooseIdol': {'next': [], 'post_wait_freezes': 0},
+                                       'ProduceHIFChooseIdolFlag': {'action': 'DoNothing'}})
     assert tasker.post_task('ProduceHIFChooseIdolFlag').wait().succeeded
     assert len(clicks) == 1 and 256 <= clicks[0][0] <= 456 and 1060 <= clicks[0][1] <= 1124
     for relative in ('deck/owned-drawer-24.png', 'card_rules/stuck-game.png'):

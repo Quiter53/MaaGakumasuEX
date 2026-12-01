@@ -4,10 +4,15 @@
     "auto-gakumas の設定状況",
     "auto-gakumas 設定狀態"
   ],
-  "尚未配置 auto-gakumas。请安装实验附加包，并在 config/policy_experiment.json 中填写路径与当前编队。": [
-    "auto-gakumas is not configured. Install the experimental add-on and set the paths and current loadout in config/policy_experiment.json.",
-    "auto-gakumas は未設定です。実験用追加パッケージをインストールし、config/policy_experiment.json にパスと現在の編成を設定してください。",
-    "尚未設定 auto-gakumas。請安裝實驗附加包，並在 config/policy_experiment.json 中填寫路徑與目前編隊。"
+  "尚未配置 auto-gakumas。请按实验说明运行安装器，生成策略配置。": [
+    "auto-gakumas is not configured. Run the installer as described in the experiment guide to create its configuration.",
+    "auto-gakumas は未設定です。実験ガイドに従ってインストーラーを実行し、戦略設定を作成してください。",
+    "尚未設定 auto-gakumas。請按照實驗說明執行安裝程式，產生策略設定。"
+  ],
+  "已连接 auto-gakumas。HIF 本战开始后自动读取牌组、回忆和战斗状态。": [
+    "auto-gakumas is connected. The deck, memory and battle state are read automatically during the HIF main event.",
+    "auto-gakumas に接続済みです。HIF 本戦ではデッキ、メモリー、バトル状態を自動で読み取ります。",
+    "已連接 auto-gakumas。HIF 本戰開始後自動讀取牌組、回憶和戰鬥狀態。"
   ],
   "auto-gakumas 配置无法读取，请检查 config/policy_experiment.json。": [
     "Cannot read the auto-gakumas configuration. Check config/policy_experiment.json.",

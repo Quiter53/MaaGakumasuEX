@@ -4,14 +4,14 @@ Use Python 3.12+. Never put machine config or logs in a public release archive.
 The --runtime directory is an installed, validated dependency baseline, and
 --ui-core must be built from this repository's native-ui source.
 """
-import argparse
-import hashlib
 import json
 import shutil
+import hashlib
+import argparse
 import subprocess
 from copy import deepcopy
 from pathlib import Path
-from zipfile import ZipFile, ZIP_DEFLATED
+from zipfile import ZIP_DEFLATED, ZipFile
 
 EXCLUDE={'debug','logs','backup','backups','temp','dev','rollback','__pycache__','.git'}
 DEFAULTS=('card_library.json','card_lists.json','card_rules.json','drink_policy.json')
@@ -21,7 +21,8 @@ RUNTIME_FILES=('MaaGakumasu.exe','MFAAvalonia.dll','MFAAvalonia.deps.json',
                'DependencySetup_依赖库安装_win.bat','logo.ico')
 POLICY_TOOLS = ('setup_auto_gakumas.py', 'auto_gakumas_source_manifest.json',
                 'auto_gakumas_worker.py', 'auto_gakumas_frames.py', 'auto_gakumas_hand.py',
-                'auto_gakumas_hud.py', 'auto_gakumas_state.py', 'auto_gakumas_effective_cards.py')
+                'auto_gakumas_hud.py', 'auto_gakumas_state.py', 'auto_gakumas_effective_cards.py',
+                'auto_gakumas_inventory.py', 'auto_gakumas_snapshot.py')
 
 def digest(p):return hashlib.sha256(p.read_bytes()).hexdigest()
 

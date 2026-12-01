@@ -1,17 +1,17 @@
 """Continuous bridge tests execute the pinned simulator, not a policy double."""
+import os
+import sys
 import copy
 import json
-import os
-from pathlib import Path
-import sys
 import tempfile
+from pathlib import Path
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
-from auto_gakumas_worker import BUFF_KEYS, BridgeError, PolicyWorker
-from auto_gakumas_state import validate_stage, validate_customizations, sync_observation
+from auto_gakumas_state import validate_stage, sync_observation, validate_customizations
 from auto_gakumas_frames import _prepare_model
+from auto_gakumas_worker import BUFF_KEYS, BridgeError, PolicyWorker
 
 SOURCE = os.environ.get('AUTOGAKUMAS_SOURCE')
 ROOT = Path(__file__).resolve().parents[1]
@@ -154,6 +154,37 @@ def test_confirmed_card_uses_same_support_trigger_as_search(worker):
     assert sim.total_gi_gain_buff()==sim.total_mot_gain_buff()==.5
 
 
+def test_vocal_supports_check_health_attribute_and_consume_once_per_clone(worker):
+    from auto_gakumas_state import explicit_battle_model
+    from demo.sim.battle_simulator import TurnMultiplierSpec
+
+    items = [{'name': name, 'evidence': 'observed HIF P-item details'}
+             for name in ('迷子のゆくえ', '天川ラーメン巡り')]
+    worker.loadout['observed_support_items'] = items
+    raw = observation(worker)
+    _prepare_model(worker, raw)
+    sim = worker.agent.battle_planner._sim
+    before = (sim.buffs['motivation'], sim.card_uses_remaining)
+    with explicit_battle_model(worker, raw, worker._continuous_stage):
+        sim._fire_phase('startOfTurn')  # Dance does not trigger either item.
+        assert (sim.buffs['motivation'], sim.card_uses_remaining) == before
+        sim.turn_schedule[0] = TurnMultiplierSpec('Vo', 1.25)
+        sim.stamina = sim.max_stamina
+        sim._fire_phase('startOfTurn')
+        assert sim.card_uses_remaining == before[1] + 1
+        assert sim.buffs['motivation'] == before[0]
+        assert not sim.p_item_trigger_counts.get('EX:迷子のゆくえ')
+        clone = sim.clone()
+        clone.stamina = clone.max_stamina // 2
+        clone._fire_phase('startOfTurn')
+        clone._fire_phase('startOfTurn')
+        assert clone.buffs['motivation'] == before[0] + 2
+        assert clone.buffs['halfCostTurns'] == 2
+        assert clone.card_uses_remaining == before[1] + 1
+        assert not sim.p_item_trigger_counts.get('EX:迷子のゆくえ')
+        assert sim.buffs['motivation'] == before[0]
+
+
 @pytest.mark.parametrize('items', [None, [{}], [{'name':'unknown','evidence':'frame'}],
     [{'name':'寝心地は良好','evidence':''}], [{'name':'寝心地は良好','evidence':'frame'}]*2])
 def test_support_effect_needs_unique_supported_name_and_evidence(items):
@@ -281,6 +312,34 @@ def test_temporary_effect_expires_in_rollout_without_mutating_live_hand(worker):
     sync_observation(worker, planner, worker.api.Observation(**raw), [])
     assert live.hand[0].cfg.name == row['name']
     assert live.hand[0].uid == current.uid
+
+
+@pytest.mark.parametrize('bonus', [200, 270])
+def test_observed_customized_card_is_not_applied_twice(worker, bonus):
+    from auto_gakumas_effective_cards import reconcile_description
+    loadout = copy.deepcopy(worker.loadout)
+    loadout['deck_ids'][0] = 778
+    loadout['card_customizations']['778'] = {'levels': {'106': 1}, 'evidence': 'official option 106'}
+    worker._init({'loadout': loadout})
+    worker._continuous_stage = stage()
+    raw = observation(worker)
+    row = worker.db.get_card_by_id(778)
+    raw['cards'][0].update(card_id=778, name=row['name'], upgraded=True, customized=True, customization_count=1)
+    _prepare_model(worker, raw)
+    parsed, _ = reconcile_description(row, row['description'].replace('100%', '130%').replace('200%', f'{bonus}%'))
+    worker._observed_effects = {0: {'template_id': 778, 'name': row['name'], 'parsed_effects': parsed, 'observed_cost': 5}}
+    planner = worker.agent.battle_planner
+    sync_observation(worker, planner, worker.api.Observation(**raw), [])
+    cfg = planner._sim.hand[0].cfg
+    assert cfg.customizations == {106: 1}
+    assert cfg.parsed_effects['actions'][1]['actions'][0]['rhs']['right']['value'] == 1.3
+    assert cfg.parsed_effects['actions'][0]['actions'][0]['args'][0]['value'] == bonus / 100
+    assert hasattr(cfg, '_ex_owned_config') == (bonus != 200)
+    worker._observed_effects = {}
+    sync_observation(worker, planner, worker.api.Observation(**raw), [])
+    restored = planner._sim.hand[0].cfg
+    assert restored.parsed_effects['actions'][0]['actions'][0]['args'][0]['value'] == 2
+    assert restored.parsed_effects['actions'][1]['actions'][0]['rhs']['right']['value'] == 1.3
 
 
 @pytest.mark.parametrize('half,double,expected', [(1, 0, 1), (0, 1, 4), (1, 1, 2)])

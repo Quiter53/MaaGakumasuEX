@@ -1,17 +1,16 @@
 """HIF experiment transport and runtime gates; no game input."""
 
-import json
-from pathlib import Path
 import sys
+import json
 from types import SimpleNamespace as NS
+from pathlib import Path
 from unittest.mock import Mock, patch
 
 import numpy as np
 import pytest
-
 from custom import policy_experiment as policy
-from custom.produce.rewards import ProduceChooseRewardAuto
 from custom.produce.battle import ProduceCardsAuto
+from custom.produce.rewards import ProduceChooseRewardAuto
 
 
 class Worker:
@@ -39,6 +38,34 @@ def context():
 def candidates():
     return [dict(name="high-rarity", rule_name="high-rarity", box=[30, 850, 150, 200]),
             dict(name="synergy", rule_name="synergy", box=[200, 850, 150, 200])]
+
+
+def test_effect_toast_reobserves_without_playing_or_stopping(tmp_path):
+    worker = Worker({'ok': False, 'error': {'code': 'transient_battle_frame', 'message': 'wait'}})
+    session = policy.ExperimentSession({'mode': 'apply', 'continuous': True, 'strict': True}, tmp_path, worker)
+    items, ctx = candidates(), context()
+    assert session.choose(ctx, np.zeros((1280, 720, 3), np.uint8), items, items[0], kind='battle') is None
+    assert session.waiting_for_observation and not session.failed
+    action = ProduceCardsAuto()
+    action._auto_policy = True
+    action._choose_card = Mock(return_value=None)
+    action._play_a_card = Mock(side_effect=AssertionError('toast must not click'))
+    with patch.object(policy, 'current', return_value=session), patch('custom.produce.battle.time.sleep'):
+        assert action._play_candidate(ctx, None, items)
+    worker.reply = {'ok': True, 'result': {'index': 1, 'decision_id': 'ready'}}
+    assert session.choose(ctx, np.zeros((1280, 720, 3), np.uint8), items, items[0], kind='battle') is items[1]
+    assert not session.waiting_for_observation and session.observation_wait_started is None
+
+
+def test_persistent_toast_has_a_deadline(tmp_path):
+    session = policy.ExperimentSession({'mode': 'apply'}, tmp_path, Worker())
+    ctx = context(); ctx.tasker.post_stop = Mock()
+    reply = {'ok': False, 'error': {'code': 'transient_battle_frame'}}
+    with patch.object(policy.time, 'monotonic', side_effect=[0, 16]):
+        assert session.transient_observation(ctx, reply)
+        assert session.transient_observation(ctx, reply)
+    assert session.failed and not session.waiting_for_observation
+    ctx.tasker.post_stop.assert_called_once()
 
 
 @pytest.mark.parametrize("mode,applied", [("observe", False), ("apply", True)])
@@ -152,8 +179,8 @@ def test_actual_reward_transition_reopens_next_battle(tmp_path):
 
 @pytest.mark.parametrize("consumed", [True, False])
 def test_ex_drink_submission_invalidates_hidden_state_even_if_consumption_unconfirmed(tmp_path, consumed):
-    from custom.battle_drinks import BattleDrinkSession, signature
     from custom.drink_policy import CATALOG
+    from custom.battle_drinks import BattleDrinkSession, signature
 
     experiment = policy.ExperimentSession({"mode": "apply"}, tmp_path, Worker())
     drink = BattleDrinkSession()

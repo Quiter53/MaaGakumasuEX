@@ -79,6 +79,10 @@
       "Node.Recognition.Succeeded": "检测到横屏演出，转入原有 LIVE 跳过及培育结算流程"
     }
   },
+  "ProduceHIFPreparePolicy": {
+    "recognition": { "type": "Custom", "param": { "custom_recognition": "ProduceHIFPolicyPreparation" } },
+    "action": { "type": "Custom", "param": { "custom_action": "ProduceHIFPreparePolicy" } }
+  },
   "ProduceEntryHIF": {
     "recognition": {
       "type": "DirectHit",
@@ -102,6 +106,7 @@
       "ProduceGeneration",
       "ProducePhotoSelectResume",
       "ProducePhotoConfirmResume",
+      "[JumpBack]ProduceHIFPreparePolicy",
       "[JumpBack]ProduceHIFChoicesFlag",
       "[JumpBack]ProduceHIFClassFlag",
       "[JumpBack]ProduceHIFCourseFlag",

@@ -13,7 +13,9 @@ import numpy as np
 
 HP_ROI = (578, 207, 65, 44)
 GENKI_ROI = (610, 165, 110, 48)
-TURN_ROI = (15, 65, 80, 50)
+# The rotating rim pointer can enter the old crop at x=15 and OCR as a
+# leading 7 (8 -> 78). The center still contains both digits of 10..15.
+TURN_ROI = (32, 68, 62, 48)
 
 
 def read_logic_buffs(rgb, ocr):
@@ -127,7 +129,11 @@ def player_score_roi(rgb):
                 components.append([x, int(top), x+1, int(bottom)])
             else:
                 previous[1], previous[2], previous[3] = min(previous[1], int(top)), x+1, max(previous[3], int(bottom))
-    columns = sorted(x + 210 for x, top, right, bottom in components if right - x <= 4)
+    # Stage lights can touch a portrait border and widen its white component.
+    # Its inner edge is still visible; use component edges and retain the
+    # paired width + horizontal-border checks below.
+    columns = sorted({edge + 210 for x, top, right, bottom in components
+                      for edge in ((x,) if right-x <= 4 else (x, right-1))})
     # Glyph/portrait edges within the same left/right border cluster must not
     # create a second possible player. Some layouts also draw a separator just
     # left of the player; the inner sides locate the actual portrait border.

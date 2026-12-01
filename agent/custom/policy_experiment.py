@@ -4,17 +4,16 @@ EX owns recognition gates, card input, drinks and scene routing. The worker
 receives real frames and must reject incomplete state rather than invent it.
 """
 
-import atexit
-import json
 import os
-from pathlib import Path
-import queue
-import subprocess
-import threading
+import json
 import time
+import queue
+import atexit
+import threading
+import subprocess
+from pathlib import Path
 
 from loguru import logger
-
 
 ROOT = Path(__file__).resolve().parents[2]
 CONFIG_PATH = ROOT / "config/policy_experiment.json"
@@ -111,6 +110,76 @@ class ExperimentSession:
         self.battle_decided = False
         self.continuous = config.get("continuous", False) is True
         self.strict = config.get("strict", False) is True
+        self.prepared = False
+        self.battle_prepared = False
+        self.waiting_for_observation = False
+        self.observation_wait_started = None
+
+    def transient_observation(self, context, reply):
+        self.waiting_for_observation = (reply or {}).get('error', {}).get('code') == 'transient_battle_frame'
+        if not self.waiting_for_observation:
+            self.observation_wait_started = None
+            return False
+        if self.observation_wait_started is None:
+            self.observation_wait_started = time.monotonic()
+            logger.info('auto-gakumas：等待出牌效果提示结束，再读取状态')
+        elif time.monotonic() - self.observation_wait_started >= 15:
+            self.stop(context, '出牌效果提示持续遮挡状态超过 15 秒')
+            self.waiting_for_observation = False
+        return True
+
+    def prepare_inventory(self, context, *, battle=False):
+        from custom.shop import ocr
+        from custom.policy_profile import PolicyProfileReader
+        from custom.policy_inventory import PolicyInventoryReader
+
+        try:
+            logger.info('auto-gakumas：读取当前偶像、回忆能力、持有牌组、专精和 P 道具')
+            profile = PolicyProfileReader(context, self.output / 'profile').read()
+            profile['complete'] = True
+            reader = PolicyInventoryReader(context, self.output / f'inventory-{self.sequence}',
+                                           prior_cards=getattr(self, 'inventory_cards', ()) if battle else ())
+            def source_same(image):
+                if battle:
+                    hit = context.run_recognition('ProduceRecognitionSkipRound', image)
+                    return bool(hit and hit.hit)
+                return bool(ocr(context, image, [150, 820, 440, 90], ['行動.*選択']))
+            result = reader.inspect(set(), source_same)
+            inventory = {'complete': result.counts is not None, 'restored': result.restored,
+                         'cards': reader.deck, 'items': reader.items}
+            reply = self._call(context, 'inventory', {'profile': profile, 'inventory': inventory})
+            if not reply or not reply.get('ok'):
+                raise ValueError((reply or {}).get('error', {}).get('message', '编队采集未完成'))
+            self.prepared = True
+            self.profile = profile
+            self.inventory_cards = reader.deck
+            if not battle:
+                from custom.produce.policy_preparation import preparation_day
+                self.prepared_day = preparation_day(context, context.tasker.controller.post_screencap().wait().get())
+            self.inventory_dirty = False
+            logger.info(f'auto-gakumas：已读取 {len(reader.deck)} 张持有卡，继续本战')
+            return True
+        except (InterruptedError, ValueError, RuntimeError, OSError) as error:
+            self.stop(context, str(error))
+            return False
+
+    def refresh_reward_inventory(self, context, layout):
+        from custom.policy_inventory import PolicyInventoryReader
+        node = 'ProduceHIFChangeRewardHeader' if layout == 'change' else 'ProduceChooseCardRewardFlag'
+        def source_same(image):
+            result = context.run_recognition(node, image)
+            return bool(result and result.hit)
+        reader = PolicyInventoryReader(context, self.output / f'reward-inventory-{self.sequence}')
+        result = reader.inspect(set(), source_same)
+        inventory = {'complete': result.counts is not None, 'restored': result.restored,
+                     'cards': reader.deck, 'items': reader.items}
+        reply = self._call(context, 'inventory', {'profile': self.profile, 'inventory': inventory})
+        if not reply or not reply.get('ok'):
+            self.stop(context, (reply or {}).get('error', {}).get('message', '奖励评分前未读到完整牌组'))
+            return False
+        self.inventory_dirty = False
+        self.inventory_cards = reader.deck
+        return True
 
     @property
     def controls_cards(self):
@@ -218,10 +287,26 @@ class ExperimentSession:
         # Only a confirmed reward scene reopens the next battle's experiment.
         self.discard_pending(context)
         if self.continuous:
+            if self.config.get('automatic_state') and not self.battle_prepared:
+                from custom.policy_battle import PolicyBattleReader
+                if not self.prepare_inventory(context, battle=True):
+                    return
+                try:
+                    snapshot = PolicyBattleReader(context, self.output / f'battle-{self.sequence}').read()
+                    reply = self._call(context, 'battle_setup', {'snapshot': snapshot})
+                    if not reply or not reply.get('ok'):
+                        raise ValueError((reply or {}).get('error', {}).get('message', '战斗资料未确认'))
+                    self.battle_prepared = True
+                    image = context.tasker.controller.post_screencap().wait().get()
+                except (InterruptedError, ValueError, RuntimeError, OSError) as error:
+                    self.stop(context, str(error))
+                    return
             # The worker keys the battle by the verified loadout's battle_id;
             # re-entering this action after a popup must retain its history.
             if image is not None:
                 reply = self._frame_call(context, "frame_observe", image, {})
+                if self.transient_observation(context, reply):
+                    return
                 if reply is not None and reply.get("ok") is not True:
                     self.stop(context, (reply.get("error") or {}).get("message", "战斗初态未确认"))
             return
@@ -272,6 +357,10 @@ class ExperimentSession:
             from PIL import Image
             from custom.removal import selected_card_box_matches
 
+            if self.config.get('automatic_state') and getattr(self, 'inventory_dirty', False):
+                if not self.refresh_reward_inventory(context, reward_layout):
+                    return None
+
             self.output.mkdir(parents=True, exist_ok=True)
             for row in rows:
                 if context.tasker.stopping:
@@ -298,6 +387,8 @@ class ExperimentSession:
             for detail in details:
                 Path(detail['frame_path']).unlink(missing_ok=True)
         if reply is None:
+            return None
+        if kind == 'battle' and self.transient_observation(context, reply):
             return None
         result = reply.get("result") or {}
         if not isinstance(result, dict):
@@ -344,6 +435,8 @@ class ExperimentSession:
             elif kind == "reward":
                 self.battle_invalid_reason = None
                 self.battle_decided = False
+                self.battle_prepared = False
+                self.inventory_dirty = applied
             return candidates[index] if applied else None
         reason = (reply.get("error") or {}).get("message") or result.get("reason", "回复未提供有效的已识别候选")
         if self.strict:

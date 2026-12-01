@@ -1,14 +1,13 @@
 """Offline installer contract tests; no package installation or game input."""
 
-import hashlib
-import importlib.util
 import io
 import json
-from pathlib import Path
+import hashlib
 import tempfile
 import unittest
+import importlib.util
+from pathlib import Path
 from unittest.mock import patch
-
 
 PATH = Path(__file__).resolve().parents[1] / "tools/setup_auto_gakumas.py"
 SPEC = importlib.util.spec_from_file_location("setup_auto_gakumas_under_test", PATH)
@@ -79,6 +78,23 @@ class InstallerTests(unittest.TestCase):
             (root / "pyvenv.cfg").write_text("existing", encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "not an environment created"):
                 setup.install_environment(root)
+
+    def test_automatic_config_keeps_preferences_and_existing_observed_loadout(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / 'tools').mkdir()
+            (root / 'tools/auto_gakumas_worker.py').touch()
+            python = root / 'python.exe'; python.touch()
+            path = setup.configure_ex(root, root / 'source', python)
+            config = json.loads(path.read_text('utf-8'))
+            self.assertEqual(config['mode'], 'off')
+            self.assertTrue(config['automatic_state'])
+            loadout = Path(config['loadout_path']); loadout.write_text('{"observed": true}')
+            config['ismcts_simulations'] = 128
+            path.write_text(json.dumps(config), encoding='utf-8')
+            setup.configure_ex(root, root / 'source', python)
+            self.assertEqual(json.loads(path.read_text('utf-8'))['ismcts_simulations'], 128)
+            self.assertEqual(json.loads(loadout.read_text()), {'observed': True})
 
 
 if __name__ == "__main__":

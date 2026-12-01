@@ -6,12 +6,12 @@ initial battle state must be supplied explicitly in the experiment config.
 """
 from __future__ import annotations
 
-from collections import Counter
-import hashlib
 import json
-from pathlib import Path
+import hashlib
 import tempfile
 import unicodedata
+from pathlib import Path
+from collections import Counter
 
 import numpy as np
 from PIL import Image
@@ -47,11 +47,11 @@ def map_candidates(candidates, cards, *, allow_unread_names=False):
 
 class MaaOCR:
     def __init__(self, bundle):
-        from maa.controller import CustomController
-        from maa.library import Library
-        from maa.resource import Resource
         from maa.tasker import Tasker
+        from maa.library import Library
         from maa.toolkit import Toolkit
+        from maa.resource import Resource
+        from maa.controller import CustomController
 
         if not Library.version().startswith('v5.13.') and not Library.version().startswith('5.13.'):
             raise RuntimeError('实验 OCR 必须使用 MaaFramework 5.13')
@@ -109,7 +109,7 @@ def reader_for(worker):
 
 def initial_state(worker, document, obs, *, continuous=False):
     """Validate an explicitly verified first turn, never a guessed continuation."""
-    from auto_gakumas_worker import BUFF_KEYS, BridgeError, require_int, require_object, require_list
+    from auto_gakumas_worker import BUFF_KEYS, BridgeError, require_int, require_list, require_object
 
     fields = ('total_turns', 'max_stamina', 'buffs', 'week', 'card_uses_remaining',
               'p_item_remaining_counts', 'drinks', 'provenance')
@@ -260,7 +260,7 @@ def _continuous_observation(worker, document, obs):
 
 
 def _prepare_model(worker, raw):
-    from auto_gakumas_state import explicit_battle_model, sync_observation
+    from auto_gakumas_state import sync_observation, explicit_battle_model
     from auto_gakumas_worker import BridgeError
     obs = worker.api.Observation(**raw)
     planner = worker.agent.battle_planner
@@ -280,9 +280,9 @@ def _prepare_model(worker, raw):
 
 
 def reward_detail_cards(worker, reader, request):
+    from demo.schemas import BoundingBox, RecognizedCard
     from auto_gakumas_hand import _catalog, title_key
     from auto_gakumas_worker import BridgeError
-    from demo.schemas import RecognizedCard, BoundingBox
 
     details = request.get('reward_details', [])
     if len(details) != len(request['candidates']):
@@ -311,8 +311,8 @@ def reward_detail_cards(worker, reader, request):
 
 
 def _handle_continuous_frame(worker, request, document, digest):
-    from auto_gakumas_worker import BridgeError
     from auto_gakumas_state import validate_stage
+    from auto_gakumas_worker import BridgeError
     op = request.get('op')
     if op not in ('frame_battle', 'frame_reward', 'frame_observe'):
         raise BridgeError('invalid_request', '未知的实验图片请求类型')
@@ -359,12 +359,17 @@ def _handle_continuous_frame(worker, request, document, digest):
                 'mapping': [{'index': index, 'card_id': card.card_id, 'name': card.name,
                              'box': [card.bbox.xmin, card.bbox.ymin, card.bbox.width, card.bbox.height]}
                             for index, card in mapping.items()]}
+    # Upstream identifies animated effect labels covering status counters.
+    # Reject this transient observation before opening card details or changing
+    # the model. The caller will acquire a fresh hand after the toast clears.
+    if obs.scene_type == 'battle_turn' and obs.buff_hud_occluded:
+        raise BridgeError('transient_battle_frame', '等待出牌效果提示结束')
     stage = validate_stage(document.get('stage'))
     if stage['scenario_id'] != document['scenario_id'] or stage['total_turns'] != document['battle_start']['total_turns']:
         raise BridgeError('stage_mismatch', '剧本或总回合与初态不一致')
     worker._continuous_stage, worker._battle_id = stage, battle_id
-    from auto_gakumas_hand import HandReadError, read_hand, _slots, title_key
     from auto_gakumas_hud import read_hif_hud
+    from auto_gakumas_hand import HandReadError, _slots, read_hand, title_key
     prior_cards = obs.cards
     hud = read_hif_hud(frame, reader.ocr, kind=stage['kind'])
     if any(hud.get(field) is None for field in ('stamina', 'genki', 'score', 'remaining')):
@@ -452,11 +457,10 @@ def _handle_continuous_frame(worker, request, document, digest):
         raise BridgeError('invalid_scene', '可操作出牌场景或无遮挡状态尚未确认')
     if request.get('remaining') is not None and request['remaining'] != obs.turns_remaining:
         raise BridgeError('turn_mismatch', '两套剩余回合识别不一致')
-    # Vision's scenario registry does not know selection, whereas the explicit
-    # stage is verified before entering this battle and supplies its week.
+    # The battle HUD has no day header. Use the round read from the notebook,
+    # rather than the recognizer's cached/default week from a previous scene.
     obs.scenario_id = document['scenario_id']
-    if document['scenario_id'] == 'hif_selection':
-        obs.week = document['battle_start']['week']
+    obs.week = document['battle_start']['week']
     raw, evidence = _continuous_observation(worker, document, obs)
     if op == 'frame_observe':
         _prepare_model(worker, raw)
@@ -509,8 +513,8 @@ def _handle_legacy_frame(worker, request):
     reader = reader_for(worker)
     obs = reader.recognize(frame)
     if request['op'] == 'frame_battle':
-        from auto_gakumas_hand import HandReadError, read_hand
         from auto_gakumas_hud import read_hif_hud
+        from auto_gakumas_hand import HandReadError, read_hand
         if any(card.customized or card.customization_count for card in obs.cards):
             raise BridgeError('unverified_customization', '画面存在专精卡，实验手牌尚未核实对应专精效果')
         try:

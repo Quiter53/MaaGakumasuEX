@@ -1,0 +1,193 @@
+"""Replay real HIF inventory panels through Maa OCR and the production adapters."""
+import sys
+import copy
+import json
+import argparse
+import tempfile
+from pathlib import Path
+from unittest.mock import patch
+
+import numpy as np
+from PIL import Image
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT / 'tools'), str(ROOT / 'agent')]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--fixtures', required=True, type=Path)
+    parser.add_argument('--source', required=True, type=Path)
+    parser.add_argument('--output', required=True, type=Path)
+    args = parser.parse_args()
+    from types import SimpleNamespace
+
+    from auto_gakumas_frames import MaaOCR
+    from auto_gakumas_worker import load_upstream
+    from auto_gakumas_snapshot import battle_snapshot
+    from auto_gakumas_inventory import compact, build_inventory
+    ocr_reader = MaaOCR(ROOT / 'assets/resource/base')
+    api = load_upstream(args.source)
+    db = api.DB(str(args.source / 'gakumas_library.db'))
+    def paths(value):
+        if isinstance(value, list):
+            return [paths(r) for r in value]
+        if isinstance(value, dict):
+            return {k: str(args.fixtures / v) if k == 'frame_path' else paths(v) for k, v in value.items()}
+        return value
+    documents = {k: paths(json.loads((args.fixtures / (k+'.json')).read_text('utf-8')))
+                 for k in ('inventory', 'profile', 'battle')}
+    round2 = paths(json.loads((args.fixtures / 'round2.json').read_text('utf-8')))
+    def pixels(path):
+        return np.ascontiguousarray(np.array(Image.open(path).convert('RGB'))[:, :, ::-1])
+    with patch('maa.agent.agent_server.AgentServer.custom_action', lambda _: lambda cls: cls), \
+         patch('maa.agent.agent_server.AgentServer.custom_recognition', lambda _: lambda cls: cls):
+        from custom.shop import ocr
+        from custom.owned_deck import page_rows
+    from maa.custom_action import CustomAction
+    errors, checks = [], []
+    class Replay(CustomAction):
+        def run(self, context, argv):
+            try:
+                def read(record, roi):
+                    rows = ocr(context, pixels(record['frame_path']), roi, ['.*'])
+                    return [{'text': r.text, 'box': list(r.box), 'score': r.score} for r in rows]
+                for card in documents['inventory']['cards']:
+                    rows = read(card, [180, 105, 440, 55])
+                    title = ''.join(r['text'] for r in sorted(rows, key=lambda r: r['box'][0]))
+                    assert compact(title) == compact(card['title']), (title, card['title'])
+                    if card['title'] == 'びしっとキメ顔+':
+                        from auto_gakumas_inventory import exact_card, customization_levels
+                        live = {'source': 'owned_effect', 'frame_path': card['frame_path']}
+                        for key, roi in (('lines', [185, 155, 510, 235]), ('count', [91, 210, 35, 35]),
+                                         ('cost', [630, 105, 65, 50])):
+                            live[key] = read(card, roi)
+                        assert customization_levels(db, exact_card(db, card['title']), live)['levels'] == {'106': 1}, live
+                    card['title'] = title
+                    if 'customization' in card:
+                        record = card['customization']
+                        record['lines'] = read(record, [30, 530, 655, 460])
+                for record in documents['inventory']['items']:
+                    record['lines'] = read(record, [185, 105, 510, 895])
+                profile = documents['profile']
+                profile['profile']['lines'] = read(profile['profile'], [175, 250, 520, 255])
+                profile['schedule']['lines'] = read(profile['schedule'], [20, 20, 680, 310])
+                for record in profile['abilities']:
+                    record['lines'] = read(record, [25, 40, 665, 990])
+                battle = documents['battle']
+                battle['turns']['lines'] = read(battle['turns'], [35, 120, 650, 990])
+                for record in battle['effects']:
+                    record['lines'] = read(record, [40, 25, 640, 715])
+                for name, expected, grouped in [('grid-first-row.png', [4, 4, 2], False),
+                                               ('battle-section-grid.png', [3, 4, 4], True),
+                                               ('home-negative.png', [], True)]:
+                    rows = page_rows(context, pixels(args.fixtures / name), read_names=False, allow_sections=grouped)
+                    assert [len(r) for r in rows] == expected, (name, [len(r) for r in rows])
+                    checks.append(name)
+                checks.append('all_panels_reocr')
+                from auto_gakumas_inventory import exact_card, customization_levels
+                owned_record = {'source': 'owned_effect', 'frame_path': str(args.fixtures / 'owned-custom106-icon-zero.png')}
+                for key, roi in (('lines', [185, 155, 510, 235]), ('count', [91, 210, 35, 35]), ('cost', [630, 105, 65, 50])):
+                    owned_record[key] = read(owned_record, roi)
+                row = exact_card(db, 'びしっとキメ顔+')
+                assert customization_levels(db, row, owned_record)['levels'] == {'106': 1}
+                wrong_count = copy.deepcopy(owned_record)
+                wrong_count['count'][0]['text'] = '2'
+                try:
+                    customization_levels(db, row, wrong_count)
+                except ValueError:
+                    pass
+                else:
+                    raise AssertionError('Mismatched customization count was accepted')
+                from custom.owned_deck import bag_box
+                assert bag_box(context, pixels(args.fixtures / 'round2-first-turn.png')) is not None
+                assert bag_box(context, pixels(args.fixtures / 'notebook-closing.png')) is None
+                from custom.hif import read_hif_round_result
+                assert read_hif_round_result(context, pixels(args.fixtures / 'round1-result.png')) is not None
+                for name in ('home-negative.png', 'portrait-stage-light.png', 'custom106-current-effect.png'):
+                    assert read_hif_round_result(context, pixels(args.fixtures / name)) is None, name
+                checks.append('round_result_resume_positive_and_three_negative_pages')
+                for card in round2['inventory']['cards']:
+                    rows = read(card, [180, 105, 440, 55])
+                    title = ''.join(r['text'] for r in sorted(rows, key=lambda r: r['box'][0]))
+                    assert compact(title) == compact(card['title']), (title, card['title'])
+                    if 'customization' in card:
+                        record = card['customization']
+                        for key, roi in (('lines', [185, 155, 510, 235]), ('count', [91, 210, 35, 35]),
+                                         ('cost', [630, 105, 65, 50])):
+                            record[key] = read(record, roi)
+                for record in round2['inventory']['items']:
+                    record['lines'] = read(record, [185, 105, 510, 895])
+                profile = round2['profile']
+                profile['profile']['lines'] = read(profile['profile'], [175, 250, 520, 255])
+                profile['schedule']['lines'] = read(profile['schedule'], [20, 20, 680, 310])
+                for record in profile['abilities']:
+                    record['lines'] = read(record, [25, 40, 665, 990])
+                battle = round2['battle']
+                for record in [battle['turns'], *battle['turns'].get('pages', [])]:
+                    record['lines'] = read(record, [35, 120, 650, 990])
+                for record in battle['effects']:
+                    record['lines'] = read(record, [40, 25, 640, 715])
+                return True
+            except Exception as error:
+                errors.append(repr(error))
+                return False
+    ocr_reader.resource.register_custom_action('ReplayPolicyInventory', Replay())
+    job = ocr_reader.tasker.post_task('ReplayPolicyInventory', {'ReplayPolicyInventory': {
+        'recognition': 'DirectHit', 'action': 'Custom', 'custom_action': 'ReplayPolicyInventory'}}).wait()
+    assert job.succeeded and not errors and len(checks) == 5, errors or checks
+    loadout = build_inventory(api, db, documents['inventory'], documents['profile'])
+    worker = SimpleNamespace(db=db, loadout=loadout, _frame_reader=SimpleNamespace(ocr=ocr_reader))
+    result = battle_snapshot(worker, loadout, documents['battle'])
+    second = build_inventory(api, db, round2['inventory'], round2['profile'])
+    second = battle_snapshot(worker, second, round2['battle'])
+    assert len(second['deck_ids']) == 22 and second['week'] == 9
+    assert len(second['stage']['turn_schedule']) == 12
+    assert [r['attribute'] for r in second['stage']['turn_schedule']] == [
+        'Vo', 'Da', 'Vo', 'Vo', 'Vo', 'Vi', 'Da', 'Vi', 'Da', 'Vi', 'Da', 'Vo']
+    checks.append('round2_22_cards_customization_and_all_12_turns_reocr')
+    from auto_gakumas_effective_cards import resolve_detail_frame
+    detail_pixels = np.array(Image.open(args.fixtures / 'custom106-current-effect.png').convert('RGB'))
+    row, effect = resolve_detail_frame(db, result['deck_ids'], ocr_reader, detail_pixels, card_box=[50, 884, 187, 249])
+    assert row['id'] == 778 and effect['observed_cost'] == 5
+    from demo.sim.battle_simulator import _make_card_config
+    owned = _make_card_config(db, 778, customizations={106: 1})
+    assert effect['parsed_effects'] == owned.parsed_effects
+    checks.append('custom106_visible_effect_matches_owned_configuration')
+    assert len(result['deck_ids']) == 19 and result['p_idol_id'] == 125
+    assert result['idol_stats'] == {'vocal': 3200, 'dance': 1138, 'visual': 1340}
+    assert result['card_customizations']['778']['levels'] == {'106': 1}
+    assert set(result['card_memory_hooks']) == {'897', '136'}
+    assert [r['attribute'] for r in result['stage']['turn_schedule']] == ['Vo', 'Da', 'Vo', 'Vo', 'Vi', 'Da', 'Vi', 'Da', 'Vo']
+    assert result['battle_start']['card_uses_remaining'] == 2
+    assert [r['drink_id'] for r in result['battle_start']['drinks']] == [14, 12, 12, 14]
+    incomplete = copy.deepcopy(documents['inventory']); incomplete['restored'] = False
+    try:
+        build_inventory(api, db, incomplete, documents['profile'])
+    except ValueError:
+        checks.append('incomplete_inspection_rejected')
+    else:
+        raise AssertionError('Unrestored inventory was accepted')
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    from auto_gakumas_worker import PolicyWorker
+    loadout_file = args.output.parent / 'observed-inventory-loadout.json'
+    loadout_file.write_text(json.dumps(result, ensure_ascii=False), encoding='utf-8')
+    cache = tempfile.TemporaryDirectory(prefix='hif-inventory-replay-')
+    policy = PolicyWorker(args.source, cache.name, ppo_episodes=1, ismcts_simulations=2)
+    try:
+        response = policy.handle({'op': 'frame_battle', 'loadout_path': str(loadout_file),
+            'frame_path': str(args.fixtures / 'effect-toast-occlusion.png'), 'candidates': []})
+        assert response['error']['code'] == 'transient_battle_frame', response
+        assert not policy.battle_started and policy.pending is None
+        checks.append('real_effect_toast_rejected_before_detail_input_and_model_mutation')
+    finally:
+        policy.close()
+        cache.cleanup()
+    args.output.write_text(json.dumps({'passed': True, 'live_inputs': 0, 'checks': checks, 'loadout': result},
+                                      ensure_ascii=False, indent=2), 'utf-8')
+    print('Real Maa inventory replay passed: 19 cards, customization, memory, P items, stats, turn order, effects, negative page')
+    db.close()
+
+
+if __name__ == '__main__':
+    main()

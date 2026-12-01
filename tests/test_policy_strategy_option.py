@@ -3,7 +3,6 @@
 import json
 from pathlib import Path
 
-
 ROOT = Path(__file__).resolve().parents[1]
 OPTION = "出牌与选牌策略"
 
@@ -16,7 +15,7 @@ def test_engine_selector_is_shared_by_both_hif_types_and_both_game_languages():
     task = read("assets/tasks/produce.json")
     options = task["option"]
     cases = {case["name"]: case for case in options["培育难度"]["cases"]}
-    assert cases["HIF"]["option"] == ["「HIF」类型", OPTION]
+    assert cases["HIF"]["option"] == ["「HIF」类型"]
     assert all(OPTION not in cases[name]["option"] for name in ("初", "NIA"))
     assert {case["name"] for case in options["「HIF」类型"]["cases"]} == {"选拔", "本战"}
     assert all(OPTION not in case.get("option", []) for case in options["「HIF」类型"]["cases"])
@@ -24,6 +23,9 @@ def test_engine_selector_is_shared_by_both_hif_types_and_both_game_languages():
     for document in (task, translated):
         assert document["task"][0]["entry"] == "Produce"
         assert "培育难度" in document["task"][0]["option"]
+        names = document["task"][0]["option"]
+        assert names[names.index("跟随老师的建议") - 1] == OPTION
+        assert names.count(OPTION) == 1
     assert "培育难度" not in translated["option"]
     assert OPTION not in translated["option"]
 
@@ -53,10 +55,11 @@ def test_selector_labels_and_description_exist_in_all_four_languages():
 def test_native_status_translations_preserve_path_placeholder():
     keys = [
         "auto-gakumas 配置状态",
-        "尚未配置 auto-gakumas。请安装实验附加包，并在 config/policy_experiment.json 中填写路径与当前编队。",
+        "尚未配置 auto-gakumas。请按实验说明运行安装器，生成策略配置。",
         "auto-gakumas 配置无法读取，请检查 config/policy_experiment.json。",
         "auto-gakumas 的 {0} 路径未就绪，请检查 config/policy_experiment.json。",
         "配置路径已确认。开始时核对当前编队与场景。",
+        "已连接 auto-gakumas。HIF 本战开始后自动读取牌组、回忆和战斗状态。",
         "重新检查", "策略脚本", "源码目录", "编队文件",
     ]
     native = read("native-ui/MFAAvalonia/Assets/Localization/ExTranslations.json")

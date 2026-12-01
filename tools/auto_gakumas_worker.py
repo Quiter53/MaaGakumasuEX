@@ -7,19 +7,18 @@ produce session and one persistent battle planner. See --help for launch options
 
 from __future__ import annotations
 
-import argparse
-from collections import Counter
-from contextlib import nullcontext, redirect_stdout
-import hashlib
-import importlib
-import json
-from pathlib import Path
 import sys
+import json
 import time
+import hashlib
+import argparse
+import importlib
 import unicodedata
 from types import SimpleNamespace
 from typing import Any
-
+from pathlib import Path
+from contextlib import nullcontext, redirect_stdout
+from collections import Counter
 
 UPSTREAM_COMMIT = "370758b72b42d962d90edbbbd83320bf68aba4d0"
 UPSTREAM_REPOSITORY = "tactfullotto/auto-gakumas"
@@ -268,7 +267,7 @@ class PolicyWorker:
             self.api = self.loader(self.source)
         db = self.api.DB(str(self.source / "gakumas_library.db"))
         try:
-            from auto_gakumas_state import validate_customizations, validate_stage, validate_support_items
+            from auto_gakumas_state import validate_stage, validate_support_items, validate_customizations
             validate_support_items(loadout.get('observed_support_items', []))
             if loadout.get('stage') is not None:
                 validate_stage(loadout['stage'])
@@ -527,6 +526,37 @@ class PolicyWorker:
     def dispatch(self, request: dict) -> dict:
         require_object(request, "request", ("op",))
         op = request["op"]
+        if op == 'inventory':
+            if self.pending is not None or (self.battle_started and not self.battle_finished()):
+                raise BridgeError('active_battle', '不能在未结束的战斗中替换持有牌组')
+            from auto_gakumas_inventory import build_inventory
+            if self.api is None:
+                self.api = self.loader(self.source)
+            db = self.api.DB(str(self.source / 'gakumas_library.db'))
+            try:
+                document = build_inventory(self.api, db, request['inventory'], request['profile'])
+            finally:
+                db.close()
+            document['battle_id'] = 'inventory-' + str(time.time_ns())
+            self._init({'loadout': document})
+            path = Path(request['loadout_path'])
+            path.write_text(json.dumps(document, ensure_ascii=False, indent=2), encoding='utf-8')
+            self._loadout_digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            return {'deck_count': len(document['deck_ids']), 'p_idol_id': document['p_idol_id'],
+                    'customizations': document['card_customizations'], 'inventory_path': str(path)}
+        if op == 'battle_setup':
+            if self.pending is not None or (self.battle_started and not self.battle_finished()):
+                raise BridgeError('active_battle', '不能覆盖正在进行的战斗历史')
+            from auto_gakumas_snapshot import battle_snapshot
+            path = Path(request['loadout_path'])
+            document = json.loads(path.read_text('utf-8'))
+            if self.agent is None:
+                self._init({'loadout': document})
+            document = battle_snapshot(self, document, request['snapshot'])
+            self._init({'loadout': document})
+            path.write_text(json.dumps(document, ensure_ascii=False, indent=2), encoding='utf-8')
+            self._loadout_digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            return {'battle_id': document['battle_id'], 'stage': document['stage'], 'battle_start': document['battle_start']}
         if op in ("frame_battle", "frame_reward", "frame_observe"):
             from auto_gakumas_frames import handle_frame
 
