@@ -18,8 +18,10 @@ def preparation_day(context, image):
     text = ''.join(text.split())
     if 'インターバル' in text:
         return 'interval'
-    match = re.search(r'本戦まで([1-6])日', text)
-    return int(match[1]) if match else None
+    days = [re.fullmatch(r'([1-6])日', unicodedata.normalize('NFKC', row.text).replace(' ', ''))
+            for row in rows if 75 <= row.box[1] < 160]
+    days = [int(match[1]) for match in days if match]
+    return days[0] if '本戦まで' in text and len(days) == 1 else None
 
 
 @AgentServer.custom_recognition('ProduceHIFPolicyPreparation')

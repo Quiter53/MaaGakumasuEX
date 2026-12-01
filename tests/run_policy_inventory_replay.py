@@ -107,6 +107,21 @@ def main():
                 for name in ('home-negative.png', 'portrait-stage-light.png', 'custom106-current-effect.png'):
                     assert read_hif_round_result(context, pixels(args.fixtures / name)) is None, name
                 checks.append('round_result_resume_positive_and_three_negative_pages')
+                from auto_gakumas_inventory import schedule_state
+                preparation = {'frame_path': str(args.fixtures / 'preparation-day6-separator.png')}
+                preparation['lines'] = read(preparation, [20, 20, 680, 310])
+                assert schedule_state(preparation) == ({'vocal': 2502, 'dance': 1085, 'visual': 1228}, 1)
+                from custom.produce.policy_preparation import preparation_day
+                assert preparation_day(context, pixels(args.fixtures / 'preparation-day6-action.png')) == 6
+                assert preparation_day(context, pixels(args.fixtures / 'preparation-day6-separator.png')) is None
+                missing_day = copy.deepcopy(preparation)
+                missing_day['lines'] = [r for r in missing_day['lines'] if compact(r['text']) != '6日']
+                try:
+                    schedule_state(missing_day)
+                except ValueError:
+                    pass
+                else:
+                    raise AssertionError('Missing day field was accepted')
                 for card in round2['inventory']['cards']:
                     rows = read(card, [180, 105, 440, 55])
                     title = ''.join(r['text'] for r in sorted(rows, key=lambda r: r['box'][0]))
