@@ -168,7 +168,7 @@ def schedule_state(record):
         # Read the day field below its heading. The blue separator between
         # them can be recognized as X; it is not part of either field.
         days = [re.fullmatch(r'([1-6])日', compact(r['text'])) for r in lines
-                if r['box'][0] < 180 and 85 <= r['box'][1] < 145]
+                if r['box'][0]+r['box'][2]/2 < 180 and 85 <= r['box'][1]+r['box'][3]/2 < 145]
         days = [int(match[1]) for match in days if match]
         if '本戦まで' not in header or len(days) != 1:
             raise ValueError(f'HIF 日程轮次未确认：{header}')

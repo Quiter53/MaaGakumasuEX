@@ -144,6 +144,9 @@ def main():
                 preparation = {'frame_path': str(args.fixtures / 'preparation-day6-separator.png')}
                 preparation['lines'] = read(preparation, [20, 20, 680, 310])
                 assert schedule_state(preparation) == ({'vocal': 2502, 'dance': 1085, 'visual': 1228}, 1)
+                final_day = {'frame_path': str(args.fixtures / 'preparation-day1-large-glyph.png')}
+                final_day['lines'] = read(final_day, [20, 20, 680, 310])
+                assert schedule_state(final_day) == ({'vocal': 3200, 'dance': 1229, 'visual': 1303}, 6)
                 from custom.produce.policy_preparation import preparation_day
                 assert preparation_day(context, pixels(args.fixtures / 'preparation-day6-action.png')) == 6
                 assert preparation_day(context, pixels(args.fixtures / 'preparation-day6-separator.png')) is None
