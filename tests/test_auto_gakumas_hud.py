@@ -139,6 +139,13 @@ def test_added_turn_pill_is_included(actual_replay):
     assert result['evidence']['remaining']['bonus'] == 1
 
 
+@pytest.mark.parametrize('phase', ['before', 'after'])
+def test_stage_beams_do_not_create_extra_turn_label(actual_replay, phase):
+    result = actual_replay[f'fixtures/hif-main-inventory/round2-bonus-light-{phase}.png']
+    assert (result['stamina'], result['genki'], result['score'], result['remaining']) == (9, 13, 0, 12)
+    assert result['evidence']['remaining']['bonus'] == 0
+
+
 def test_turn_digit_with_trailing_ocr_punctuation(actual_replay):
     result = actual_replay['fixtures/hif-main-inventory/turn-nine-ocr-comma.png']
     assert result['remaining'] == 9
@@ -199,6 +206,7 @@ if __name__ == '__main__':
     cases.append('fixtures/hif-main-inventory/logic-counter-bright-hand.png')
     cases.append('fixtures/hif-main-inventory/logic-counter-15-19.png')
     cases.append('fixtures/hif-main-inventory/score-portrait-specks-7474.png')
+    cases.extend(f'fixtures/hif-main-inventory/round2-bonus-light-{phase}.png' for phase in ('before', 'after'))
     cases.extend('fixtures/hif-selection-route/' + name for name in
                  ('exam2-copies-detail-0.png', 'final-turn-detail-4.png'))
     cases.extend(f'fixtures/hif-main-details/detail-{index:03}.png' for index in (18, 132, 136, 139))

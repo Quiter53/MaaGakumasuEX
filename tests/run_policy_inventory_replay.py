@@ -456,6 +456,11 @@ def main():
     assert len(second['stage']['turn_schedule']) == 12
     assert [r['attribute'] for r in second['stage']['turn_schedule']] == [
         'Vo', 'Da', 'Vo', 'Vo', 'Vo', 'Vi', 'Da', 'Vi', 'Da', 'Vi', 'Da', 'Vo']
+    light_snapshot = dict(round2['battle'])
+    for phase in ('before', 'after'):
+        light_snapshot[phase] = {'frame_path': str(args.fixtures / f'round2-bonus-light-{phase}.png')}
+    light_result = battle_snapshot(worker, second, light_snapshot)
+    assert light_result['battle_start']['total_turns'] == 12
     checks.append('round2_22_cards_customization_and_all_12_turns_reocr')
     from auto_gakumas_effective_cards import resolve_detail_frame
     pastel = exact_card(db, 'パステル気分+')
