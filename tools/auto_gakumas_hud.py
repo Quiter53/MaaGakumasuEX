@@ -199,6 +199,10 @@ def player_score_roi(rgb):
         left, right = left_group[-1], right_group[0]
         if not 110 <= right - left <= 145:
             continue
+        # Two edges of one solid stage-light region are not two portrait
+        # borders. A portrait has a non-white interior between its sides.
+        if any(x + 210 <= left and right < end + 210 for x, _, end, _ in components):
+            continue
         # The rank label covers the left of the top edge, but its right
         # corner is exposed. Anchor here first: a white score digit can look
         # like a lower corner and shift the crop upward, truncating the score.

@@ -214,6 +214,7 @@ if __name__ == '__main__':
     cases.append('fixtures/hif-main-inventory/score-portrait-specks-7474.png')
     cases.extend(f'fixtures/hif-main-inventory/round2-bonus-light-{phase}.png' for phase in ('before', 'after'))
     cases.append('fixtures/hif-main-inventory/bonus-pill-merged-stage-light.png')
+    cases.append('fixtures/hif-main-inventory/opening-solid-stage-light.png')
     cases.extend('fixtures/hif-selection-route/' + name for name in
                  ('exam2-copies-detail-0.png', 'final-turn-detail-4.png'))
     cases.extend(f'fixtures/hif-main-details/detail-{index:03}.png' for index in (18, 132, 136, 139))
@@ -226,3 +227,8 @@ if __name__ == '__main__':
         pixels = np.asarray(Image.open(Path(sys.argv[1]) / relative).convert('RGB'))
         results[relative]['logic_buffs'] = hud.read_logic_buffs(pixels, reader)[0]
     Path(sys.argv[2]).write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding='utf-8')
+
+
+def test_solid_stage_light_is_not_a_second_player_frame(actual_replay):
+    result = actual_replay['fixtures/hif-main-inventory/opening-solid-stage-light.png']
+    assert (result['stamina'], result['genki'], result['score'], result['remaining']) == (9, 13, 0, 9)

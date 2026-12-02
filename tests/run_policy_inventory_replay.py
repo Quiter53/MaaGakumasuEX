@@ -450,6 +450,12 @@ def main():
     loadout = build_inventory(api, db, documents['inventory'], documents['profile'])
     worker = SimpleNamespace(db=db, loadout=loadout, _frame_reader=SimpleNamespace(ocr=ocr_reader))
     result = battle_snapshot(worker, loadout, documents['battle'])
+    opening_snapshot = dict(documents['battle'])
+    for phase in ('before', 'after'):
+        opening_snapshot[phase] = {'frame_path': str(args.fixtures / 'opening-solid-stage-light.png')}
+    opening_result = battle_snapshot(worker, loadout, opening_snapshot)
+    assert opening_result['battle_start']['total_turns'] == 9
+    checks.append('opening_solid_stage_light_keeps_single_player_score_frame')
     second = build_inventory(api, db, round2['inventory'], round2['profile'])
     second = battle_snapshot(worker, second, round2['battle'])
     assert len(second['deck_ids']) == 22 and second['week'] == 9

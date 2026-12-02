@@ -339,3 +339,40 @@ def test_reward_experiment_can_choose_r_card_before_ssr_early_return():
         assert action.run(ctx, NS())
     assert submit.call_args.args[1] is items[1]
     assert experiment.choose.call_args.args[2] == items
+
+
+@pytest.mark.parametrize('recovers', [True, False])
+def test_opening_drink_waits_for_initial_observation_in_actual_battle_loop(tmp_path, recovers):
+    worker = Worker({'ok': False, 'error': {'code': 'incomplete_hud'}})
+    session = policy.ExperimentSession({'mode': 'apply', 'continuous': True}, tmp_path, worker)
+    ctx = Mock()
+    ctx.tasker.stopping = False
+    frame = np.zeros((1280, 720, 3), np.uint8)
+    ctx.tasker.controller.post_screencap.return_value.wait.return_value.get.side_effect = lambda: frame.copy()
+    ctx.run_recognition.return_value = NS(hit=True)
+    observed = []
+    def request(op, payload, stopped):
+        observed.append(op)
+        assert op == 'frame_observe'
+        if len(observed) < 3:
+            return {'ok': False, 'error': {'code': 'incomplete_hud'}}
+        return {'ok': True} if recovers else {'ok': False, 'error': {'code': 'bad_state', 'message': 'stop'}}
+    worker.request = request
+    action = ProduceCardsAuto()
+    def drink(*args):
+        assert observed == ['frame_observe'] * 3
+        assert not session.waiting_for_observation
+        ctx.tasker.stopping = True
+        return True
+    with patch.object(policy, 'current', return_value=session), \
+            patch('custom.produce.shared._detect_disconnect_screen', return_value=False), \
+            patch('custom.battle_drinks.BattleDrinkSession'), \
+            patch('custom.produce.shop.ProduceShoppingAuto._reset_visit'), \
+            patch.object(action, '_wait_until_playable', return_value=True), \
+            patch.object(action, '_is_playing_card', return_value=True), \
+            patch.object(action, '_drink_step', side_effect=drink) as drinks, \
+            patch('custom.produce.battle.time.sleep'):
+        assert action.run(ctx, NS(custom_action_param=None)) is recovers
+    assert len(observed) == 3
+    assert drinks.call_count == int(recovers)
+    ctx.tasker.controller.post_click.assert_not_called()

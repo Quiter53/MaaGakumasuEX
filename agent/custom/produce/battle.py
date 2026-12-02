@@ -280,6 +280,16 @@ class ProduceCardsAuto(CustomAction):
                     return not self._drink_error
                 continue
 
+            # Opening drinks also mutate planner state. Finish its initial
+            # observation before any external action, using this fresh frame.
+            if experiment is not None and experiment.waiting_for_observation:
+                experiment.begin_battle(context, image)
+                if experiment.failed:
+                    return False
+                if experiment.waiting_for_observation:
+                    time.sleep(.2)
+                    continue
+
             if self._drink_step(context, image):
                 if self._drink_error:
                     return False
