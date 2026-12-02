@@ -372,7 +372,7 @@ class ExperimentSession:
         details = []
         if kind == "reward" and self.continuous:
             from PIL import Image
-            from custom.removal import selected_card_box_matches
+            from custom.policy_reward import selected_detail
 
             if self.config.get('automatic_state') and getattr(self, 'inventory_dirty', False):
                 if not self.refresh_reward_inventory(context, reward_layout):
@@ -382,13 +382,8 @@ class ExperimentSession:
             for row in rows:
                 if context.tasker.stopping:
                     return None
-                x, y, w, h = row['box']
-                frame = context.tasker.controller.post_screencap().wait().get()
-                if not selected_card_box_matches(frame, row['box']):
-                    context.tasker.controller.post_click(x + w // 2, y + h // 2).wait()
-                time.sleep(0.35)
-                frame = context.tasker.controller.post_screencap().wait().get()
-                if not selected_card_box_matches(frame, row['box']):
+                frame = selected_detail(context, image, rows, row, layout=reward_layout)
+                if frame is None:
                     self.stop(context, "奖励卡选中位置未确认")
                     return None
                 detail_path = self.output / f"reward-{self.sequence + 1}-{row['index']}.png"

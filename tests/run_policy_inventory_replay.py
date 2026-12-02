@@ -49,6 +49,38 @@ def main():
     class Replay(CustomAction):
         def run(self, context, argv):
             try:
+                from custom.removal import selected_card_box_matches
+                from custom.policy_reward import selected_detail
+                reward_frames = [pixels(args.fixtures / f'reward-selection-{i}.png') for i in range(3)]
+                reward_cards = [{'box': b} for b in [[158,823,123,123], [297,825,122,122], [437,825,122,122]]]
+                for i, frame in enumerate(reward_frames):
+                    assert [selected_card_box_matches(frame, c['box']) for c in reward_cards] == [j == i for j in range(3)]
+                class RewardController:
+                    def __init__(self, required_clicks=1, changed=False):
+                        self.clicks, self.required_clicks = [], required_clicks
+                        self.changed = changed
+                    def post_screencap(self):
+                        frame = pixels(args.fixtures / 'home-negative.png') if self.changed else reward_frames[
+                            2 if len(self.clicks) >= self.required_clicks else 1]
+                        return SimpleNamespace(wait=lambda: SimpleNamespace(get=lambda: frame))
+                    def post_click(self, x, y):
+                        self.clicks.append((x, y))
+                        return SimpleNamespace(wait=lambda: None)
+                for required in (0, 1, 2, 3):
+                    controller = RewardController(required)
+                    ctx = SimpleNamespace(tasker=SimpleNamespace(stopping=False, controller=controller),
+                                          run_recognition=context.run_recognition)
+                    with patch('custom.policy_reward.time.sleep'):
+                        result = selected_detail(ctx, reward_frames[1], reward_cards, reward_cards[2])
+                    assert (result is not None) == (required <= 2), required
+                    assert len(controller.clicks) == min(required, 2), controller.clicks
+                    if result is not None:
+                        assert selected_card_box_matches(result, reward_cards[2]['box'])
+                controller = RewardController(changed=True)
+                ctx.tasker.controller = controller
+                assert selected_detail(ctx, reward_frames[1], reward_cards, reward_cards[2]) is None
+                assert controller.clicks == []
+                checks.append('reward_selection_native_ocr_acknowledgement_and_changed_page')
                 from custom.hif import is_hif_change_source
                 from custom.removal import read_selected_card
                 from custom.policy_exchange import title_key, source_title
@@ -308,7 +340,7 @@ def main():
     ocr_reader.resource.register_custom_action('ReplayPolicyInventory', Replay())
     job = ocr_reader.tasker.post_task('ReplayPolicyInventory', {'ReplayPolicyInventory': {
         'recognition': 'DirectHit', 'action': 'Custom', 'custom_action': 'ReplayPolicyInventory'}}).wait()
-    assert job.succeeded and not errors and len(checks) == 15, errors or checks
+    assert job.succeeded and not errors and len(checks) == 16, errors or checks
     loadout = build_inventory(api, db, documents['inventory'], documents['profile'])
     worker = SimpleNamespace(db=db, loadout=loadout, _frame_reader=SimpleNamespace(ocr=ocr_reader))
     result = battle_snapshot(worker, loadout, documents['battle'])
