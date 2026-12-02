@@ -144,6 +144,9 @@ def test_main_round_pointer_and_stage_light(actual_replay, name):
     ('fixtures/hif-selection-route/selection3-exam1-after-tea.png', {'motivation': 6}),
     ('fixtures/hif-selection-route/selection3-exam1-after-smile.png', {'motivation': 6, 'goodImpressionTurns': 2}),
     ('fixtures/hif-policy-frame/hiro125-first-turn.png', {'motivation': 12, 'goodImpressionTurns': 6}),
+    ('fixtures/hif-main-inventory/logic-counter-bright-hand.png', {'motivation': 12, 'goodImpressionTurns': 6}),
+    ('fixtures/hif-main-inventory/logic-counter-15-19.png', {'motivation': 19, 'goodImpressionTurns': 15}),
+    ('fixtures/hif-main-inventory/last-turn-score-419277.png', {'motivation': 53, 'goodImpressionTurns': 199}),
 ])
 def test_logic_status_counters_use_720p_slots(actual_replay, relative, expected):
     assert actual_replay[relative]['logic_buffs'] == expected
@@ -179,6 +182,8 @@ if __name__ == '__main__':
                  ('turn8-rim-pointer.png', 'portrait-stage-light.png', 'stamina-stage-glyph.png',
                   'rank-three-score-overlap.png', 'turn-nine-ocr-comma.png', 'score-glyph-false-border.png',
                   'last-turn-score-419277.png'))
+    cases.append('fixtures/hif-main-inventory/logic-counter-bright-hand.png')
+    cases.append('fixtures/hif-main-inventory/logic-counter-15-19.png')
     cases.append('fixtures/hif-selection-route/selection3-exam1-final-ready.png')
     cases.extend('fixtures/hif-selection-route/' + name for name in
                  ('selection3-exam1-after-tea.png', 'selection3-exam1-after-smile.png'))

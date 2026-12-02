@@ -37,7 +37,7 @@ def read_logic_buffs(rgb, ocr):
         cyan = (blue > 180) & (green > 110) & (red < 135) & (blue-red >= 55)
         if cyan.mean() < .25:
             continue
-        value, proof = read_number(ocr, rgb, (57, y, 70, 27), 999, white_text=True)
+        value, proof = read_number(ocr, rgb, (57, y, 70, 27), 999, white_text=True, outlined_text=True)
         evidence[key] = proof
         if value is not None:
             values[key] = value
@@ -96,18 +96,63 @@ def integer_line(result, maximum):
     return values[0] if len(values) == 1 else None
 
 
-def read_number(ocr, rgb, roi, maximum, *, white_text=False):
+def outlined_digit_mask(patch):
+    """Keep white glyph components supported by the HUD's dark text outline.
+
+    Stage lights and the idol's skin can share the white fill color, but do
+    not have the dark one-pixel outline surrounding the counter glyphs.
+    """
+    white = patch.min(axis=2) >= 245
+    dark = patch.max(axis=2) < 180
+    height, width = white.shape
+    seen = np.zeros_like(white)
+    keep = np.zeros_like(white)
+    for y, x in zip(*np.nonzero(white)):
+        if seen[y, x]:
+            continue
+        stack = [(y, x)]
+        seen[y, x] = True
+        points, border = [], set()
+        while stack:
+            cy, cx = stack.pop()
+            points.append((cy, cx))
+            for dy in (-1, 0, 1):
+                for dx in (-1, 0, 1):
+                    ny, nx = cy+dy, cx+dx
+                    if not (0 <= ny < height and 0 <= nx < width):
+                        continue
+                    if not white[ny, nx]:
+                        border.add((ny, nx))
+                    elif not seen[ny, nx]:
+                        seen[ny, nx] = True
+                        stack.append((ny, nx))
+        left = min(x for _, x in points)
+        right = max(x for _, x in points)
+        # A narrow "1" has less perimeter than rounded digits. Check both
+        # sides of the outline instead of requiring a dark-pixel proportion.
+        center = (left+right)/2
+        left_outline = sum(bool(dark[y, x]) for y, x in border if x < center)
+        right_outline = sum(bool(dark[y, x]) for y, x in border if x > center)
+        if left_outline and right_outline:
+            for y, x in points:
+                keep[y, x] = True
+    return keep
+
+
+def read_number(ocr, rgb, roi, maximum, *, white_text=False, outlined_text=False):
     x, y, w, h = roi
     patch = np.ascontiguousarray(rgb[y:y+h, x:x+w, :3])
     if white_text:
         # The score is white text drawn over the moving idol portrait. Isolate
         # that font color before recognition; its dark outline is background.
-        patch = np.repeat(np.where(patch.min(axis=2) >= 245, 0, 255)[:, :, None], 3, axis=2).astype(np.uint8)
+        foreground = outlined_digit_mask(patch) if outlined_text else patch.min(axis=2) >= 245
+        patch = np.repeat(np.where(foreground, 0, 255)[:, :, None], 3, axis=2).astype(np.uint8)
     # These ROIs already locate one number. Running a text detector again
     # splits outlined digits into their holes (26 -> 6, 78 -> 0/O).
     # Use Maa's line recognizer directly, without scaling or guessed digits.
     result = ocr.recognize_array(patch, only_rec=True)
-    return integer_line(result, maximum), {'roi': list(roi), 'white_text': white_text, 'line_recognition': result}
+    return integer_line(result, maximum), {'roi': list(roi), 'white_text': white_text,
+                                          'outlined_text': outlined_text, 'line_recognition': result}
 
 
 def player_score_roi(rgb):
