@@ -59,6 +59,22 @@ def candidates():
             dict(name="synergy", rule_name="synergy", box=[200, 850, 150, 200])]
 
 
+@pytest.mark.parametrize('dirty', [False, True])
+def test_reward_resume_requires_current_profile_before_any_inventory_or_card_input(tmp_path, dirty):
+    session = policy.ExperimentSession({'mode': 'apply', 'continuous': True, 'automatic_state': True}, tmp_path, Worker())
+    session.inventory_dirty = dirty
+    ctx = context()
+    ctx.tasker.post_stop = Mock()
+    items = candidates()
+    with patch('custom.policy_inventory.PolicyInventoryReader') as reader, patch('custom.policy_reward.selected_detail') as detail:
+        result = session.choose(ctx, np.zeros((1280, 720, 3), np.uint8), items, items[0], kind='reward')
+    assert result is None and session.failed
+    reader.assert_not_called()
+    detail.assert_not_called()
+    assert session.worker.requests == []
+    ctx.tasker.post_stop.assert_called_once()
+
+
 @pytest.mark.parametrize('code', ['transient_battle_frame', 'incomplete_hud'])
 def test_incomplete_observation_reobserves_without_playing_or_stopping(tmp_path, code):
     worker = Worker({'ok': False, 'error': {'code': code, 'message': 'wait'}})

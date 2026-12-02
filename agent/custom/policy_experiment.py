@@ -111,6 +111,7 @@ class ExperimentSession:
         self.continuous = config.get("continuous", False) is True
         self.strict = config.get("strict", False) is True
         self.prepared = False
+        self.profile = None
         self.battle_prepared = False
         self.waiting_for_observation = False
         self.observation_wait_started = None
@@ -166,6 +167,9 @@ class ExperimentSession:
 
     def refresh_reward_inventory(self, context, layout):
         from custom.policy_inventory import PolicyInventoryReader
+        if self.profile is None:
+            self.stop(context, '当前奖励页无法打开 P 手帐；请在行动页或本战开场启动，以读取本局偶像与回忆能力')
+            return False
         node = 'ProduceHIFChangeRewardHeader' if layout == 'change' else 'ProduceChooseCardRewardFlag'
         def source_same(image):
             result = context.run_recognition(node, image)
@@ -374,7 +378,7 @@ class ExperimentSession:
             from PIL import Image
             from custom.policy_reward import selected_detail
 
-            if self.config.get('automatic_state') and getattr(self, 'inventory_dirty', False):
+            if self.config.get('automatic_state') and (self.profile is None or getattr(self, 'inventory_dirty', False)):
                 if not self.refresh_reward_inventory(context, reward_layout):
                     return None
 
