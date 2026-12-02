@@ -456,6 +456,10 @@ def main():
         'Vo', 'Da', 'Vo', 'Vo', 'Vo', 'Vi', 'Da', 'Vi', 'Da', 'Vi', 'Da', 'Vo']
     checks.append('round2_22_cards_customization_and_all_12_turns_reocr')
     from auto_gakumas_effective_cards import resolve_detail_frame
+    pastel = exact_card(db, 'パステル気分+')
+    pastel_pixels = np.asarray(Image.open(args.fixtures / 'pastel-motivation-icon-alphanumeric.png').convert('RGB'))
+    resolved, overlay = resolve_detail_frame(db, [pastel['id']], ocr_reader, pastel_pixels, card_box=[49, 885, 188, 249])
+    assert resolved['id'] == pastel['id'] and overlay is None
     star = exact_card(db, '星屑センセーション+')
     star_pixels = np.asarray(Image.open(args.fixtures / 'stardust-increase-variant.png').convert('RGB'))
     resolved, overlay = resolve_detail_frame(db, [star['id']], ocr_reader, star_pixels)

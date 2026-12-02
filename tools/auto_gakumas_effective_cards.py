@@ -65,10 +65,11 @@ def effect_text_lines(lines, *, box_key='bbox'):
         x, y, right, bottom = bounds(line)
         # Punctuation marks a wrapped phrase such as 時、, not a glyph icon.
         raw = unicodedata.normalize('NFKC', line['text']).strip()
-        # A square stat icon can produce several Latin glyphs (e.g. SS),
+        # A square stat icon can produce mixed Latin glyphs (e.g. SS, 1S2),
         # even though it occupies one icon box. Its following stat phrase
         # supplies the meaning; Latin prose elsewhere is retained.
-        letter_icon = raw.isascii() and raw.isalpha() and right-x <= 1.5*(bottom-y)
+        letter_icon = (raw.isascii() and raw.isalnum() and any(c.isalpha() for c in raw)
+                       and right-x <= 1.5*(bottom-y))
         icon_text = len(raw) <= 1 or bool(re.fullmatch(r'\+\d', raw)) or letter_icon
         numeric_icon = bool(re.fullmatch(r'\+?\d', raw))
         # Single-character grammatical continuations can wrap onto the next
