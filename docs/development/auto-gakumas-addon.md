@@ -28,6 +28,8 @@ py -3.12 tools/setup_auto_gakumas.py --verify --source-dir D:/Experiments/auto-g
 
 每次评分使用当前手牌的完整效果。出牌成功才推进模拟状态；动画提示遮挡数字时等待下一帧；未接入的效果或无法核对的状态会停止任务并记录原因。
 
+持有牌和选中详情的完整卡名先做文字归一化，再与卡库比较相似度；候选接近时继续确认。保留 `+／++` 和区分卡名的 `♡`，不根据模糊匹配补出强化等级。遮挡中的手牌名称仍通过打开详情确认。
+
 ## 验证与记录
 
 Lab 的 `policy-frame` 命令覆盖真实 MaaFramework 图片回放。`fixtures/hif-main-inventory` 保存本战牌组、专精、状态和结算样本，`fixtures/hif-memory-filter` 保存头像筛选样本，均附 SHA256 和来源说明。

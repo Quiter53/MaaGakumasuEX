@@ -83,7 +83,7 @@ def test_support_plus_plus_uses_upgraded_template_with_both_owned_variants():
                 'parsed_effects_json': json.dumps({'cost': [], 'actions': [
                     {'actions': [assign('genki', genki), assign('goodImpressionTurns', impression)]}]})}
     cards = {136: variant(136, False, 1, 4), 137: variant(137, True, 2, 5)}
-    db = SimpleNamespace(get_card_by_id=cards.get)
+    db = SimpleNamespace(get_card_by_id=cards.get, get_cards_for_plan=lambda _: list(cards.values()))
     lines = [{'text': text, 'bbox': [113, y, 360, y+25]} for text, y in
              [('やる気は満点++', 298), ('Mental', 333), ('元気+4', 363), ('好印象+5', 401)]]
     row, effect = resolve_detail(db, [136, 137], lines)

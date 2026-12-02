@@ -29,6 +29,11 @@ def main():
     ocr_reader = MaaOCR(ROOT / 'assets/resource/base')
     api = load_upstream(args.source)
     db = api.DB(str(args.source / 'gakumas_library.db'))
+    from auto_gakumas_hand import _catalog, canonical_card_title, title_key
+    catalog_names = [row['name'] for row in _catalog(db)]
+    for name in catalog_names:
+        canonical = canonical_card_title(name, catalog_names)
+        assert canonical is not None and title_key(canonical) == title_key(name), name
     def paths(value):
         if isinstance(value, list):
             return [paths(r) for r in value]
@@ -221,6 +226,20 @@ def main():
                 else:
                     raise AssertionError('Contradictory observed cost accepted')
                 checks.append('support_discount_preserves_owned_identity_and_requires_matching_expense_badge')
+                name_frame = pixels(args.fixtures / 'owned-title-kimi-kanji.png')
+                name_rows = ocr(context, name_frame, [180, 105, 440, 55], ['.*'])
+                raw_title = ''.join(r.text for r in name_rows)
+                assert raw_title == '輝くキ三へ+'
+                assert inventory_card(db, {'title': raw_title})['id'] == exact_card(db, '輝くキミへ+')['id']
+                name_reader = PolicyInventoryReader(context, args.output.parent / 'name-replay')
+                with patch.object(name_reader, 'capture', return_value=name_frame), patch.object(name_reader, 'click'), \
+                        patch('custom.policy_inventory.time.sleep'):
+                    named = name_reader.resolve_unknowns(name_frame, [[{'box': [49, 408, 139, 141]}]])
+                assert named[0][0]['name_key'] == '輝くキミへ+'
+                from custom.policy_inventory import same_verified_row
+                expected_name = {'name_key': '輝くキミへ+', 'policy_detail': {'title': '輝くキミへ+'}}
+                assert same_verified_row(named[0], [expected_name])
+                checks.append('full_title_native_ocr_fuzzy_catalog_match_preserves_upgrade_and_scroll_identity')
                 icon_path = args.fixtures / 'owned-support-effect-icons.png'
                 icons = reader.read_owned_effect(pixels(icon_path), icon_path)
                 assert inventory_card(db, dict(enhanced, current_effect=icons))['id'] == inventory_card(db, enhanced)['id']
@@ -413,7 +432,7 @@ def main():
     ocr_reader.resource.register_custom_action('ReplayPolicyInventory', Replay())
     job = ocr_reader.tasker.post_task('ReplayPolicyInventory', {'ReplayPolicyInventory': {
         'recognition': 'DirectHit', 'action': 'Custom', 'custom_action': 'ReplayPolicyInventory'}}).wait()
-    assert job.succeeded and not errors and len(checks) == 20, errors or checks
+    assert job.succeeded and not errors and len(checks) == 21, errors or checks
     loadout = build_inventory(api, db, documents['inventory'], documents['profile'])
     worker = SimpleNamespace(db=db, loadout=loadout, _frame_reader=SimpleNamespace(ocr=ocr_reader))
     result = battle_snapshot(worker, loadout, documents['battle'])

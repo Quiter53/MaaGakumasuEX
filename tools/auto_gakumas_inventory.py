@@ -10,7 +10,7 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image
-from auto_gakumas_hand import _catalog, title_key
+from auto_gakumas_hand import _catalog, title_key, canonical_card_title
 
 
 def compact(text):
@@ -30,7 +30,9 @@ def joined(lines):
 
 
 def exact_card(db, title):
-    matches = [row for row in _catalog(db) if title_key(row['name']) == title_key(title)]
+    catalog = _catalog(db)
+    canonical = canonical_card_title(title, [row['name'] for row in catalog])
+    matches = [row for row in catalog if canonical is not None and title_key(row['name']) == title_key(canonical)]
     if len(matches) != 1:
         raise ValueError(f'卡片版本未唯一确认：{title}')
     return matches[0]

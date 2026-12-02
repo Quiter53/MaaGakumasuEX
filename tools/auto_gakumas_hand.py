@@ -6,25 +6,21 @@ This module therefore reports incomplete hands instead of returning a subset.
 """
 from __future__ import annotations
 
+import sys
 import dataclasses
 import unicodedata
+from pathlib import Path
 
 import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'agent'))
+from card_name_text import title_key, canonical_card_title
 
 
 class HandReadError(ValueError):
     def __init__(self, message, slots=()):
         super().__init__(message)
         self.slots = list(slots)
-
-
-def title_key(text):
-    """Ignore typography, but preserve the upgrade suffix in the identity."""
-    normalized = unicodedata.normalize('NFKC', text).casefold()
-    # OCR cannot distinguish the identically drawn hiragana/katakana へ/ヘ.
-    # Compare kana in one script; catalog collisions still remain ambiguous.
-    normalized = ''.join(chr(ord(c) + 0x60) if '\u3041' <= c <= '\u3096' else c for c in normalized)
-    return ''.join(c for c in normalized if c.isalnum() or c == '+')
 
 
 def _catalog(db):

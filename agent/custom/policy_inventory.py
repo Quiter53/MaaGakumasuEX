@@ -6,11 +6,13 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image
+from card_name_text import canonical_card_title
 
 from .shop import ocr
 from .removal import selected_card_box_matches
 from .deck_scan import deck_scrollbar_position
 from .owned_deck import RowCounts, OwnedDeckReader, same_page, drawer_info
+from .card_visual import _load_card_catalog
 
 
 def same_verified_row(left, right):
@@ -121,6 +123,7 @@ class PolicyInventoryReader(OwnedDeckReader):
                         parts = ocr(self.context, frame, [180, 105, 440, 55], ['.*'])
                         if parts and all(float(part.score) >= .8 for part in parts):
                             title = ''.join(unicodedata.normalize('NFKC', p.text) for p in sorted(parts, key=lambda p: p.box[0])).strip()
+                            title = canonical_card_title(title, [row['name'] for row in _load_card_catalog().values()]) or title
                     if title and title == previous:
                         path = self.output / f'owned-{len(self.details):03}.png'
                         Image.fromarray(frame[:, :, :3][:, :, ::-1]).save(path)

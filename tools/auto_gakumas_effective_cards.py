@@ -269,7 +269,9 @@ def resolve_detail_frame(db, owned_ids, ocr, pixels, *, card_box=None):
     lines = ocr.recognize_array(pixels[300:820, 95:630])['lines']
     row, effect = resolve_detail(db, owned_ids, lines)
     if effect is not None:
-        titles = [line for line in lines if compact(line['text']) == compact(row['name'])]
+        from auto_gakumas_hand import _catalog, title_key, canonical_card_title
+        names = [card['name'] for card in _catalog(db)]
+        titles = [line for line in lines if title_key(canonical_card_title(line['text'], names) or line['text']) == title_key(row['name'])]
         if len(titles) != 1:
             raise EffectiveCardError('Selected effect title position is not unique')
         top = 300 + titles[0]['bbox'][1] - 7
@@ -320,10 +322,13 @@ def resolve_detail(db, owned_ids, lines):
     if len(labels) != 1:
         raise EffectiveCardError('Selected card type label is not unique')
     type_y = labels[0]['bbox'][1]
-    titles = [compact(line['text']) for line in lines if line['bbox'][3] <= type_y+3]
+    from auto_gakumas_hand import _catalog, title_key, canonical_card_title
+    names = [row['name'] for row in _catalog(db)]
+    titles = [canonical_card_title(line['text'], names) or line['text']
+              for line in lines if line['bbox'][3] <= type_y+3]
     matches = [(row, title) for row in owned.values() for title in titles
-               if compact(row['name']).rstrip('+') == title.rstrip('+')]
-    exact = [(row, title) for row, title in matches if compact(row['name']) == title]
+               if title_key(row['name']).rstrip('+') == title_key(title).rstrip('+')]
+    exact = [(row, title) for row, title in matches if title_key(row['name']) == title_key(title)]
     if exact:
         matches = exact
     elif len(matches) > 1:
@@ -339,7 +344,7 @@ def resolve_detail(db, owned_ids, lines):
     if len(matches) != 1:
         raise EffectiveCardError('Selected title does not uniquely identify an owned variant')
     original, title = matches[0]
-    exact_title = title == compact(original['name'])
+    exact_title = title_key(title) == title_key(original['name'])
     body = detail_body(lines)
     templates = [original]
     if not exact_title and original.get('upgraded_id'):
