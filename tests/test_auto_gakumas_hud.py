@@ -215,6 +215,8 @@ if __name__ == '__main__':
     cases.extend(f'fixtures/hif-main-inventory/round2-bonus-light-{phase}.png' for phase in ('before', 'after'))
     cases.append('fixtures/hif-main-inventory/bonus-pill-merged-stage-light.png')
     cases.append('fixtures/hif-main-inventory/opening-solid-stage-light.png')
+    cases.extend(f'fixtures/hif-main-inventory/battle-profile-2-abilities-{index:02}.png' for index in range(2, 6))
+    cases.extend(f'fixtures/hif-main-inventory/round2-portrait-light-{phase}.png' for phase in ('before', 'after'))
     cases.extend('fixtures/hif-selection-route/' + name for name in
                  ('exam2-copies-detail-0.png', 'final-turn-detail-4.png'))
     cases.extend(f'fixtures/hif-main-details/detail-{index:03}.png' for index in (18, 132, 136, 139))
@@ -232,3 +234,15 @@ if __name__ == '__main__':
 def test_solid_stage_light_is_not_a_second_player_frame(actual_replay):
     result = actual_replay['fixtures/hif-main-inventory/opening-solid-stage-light.png']
     assert (result['stamina'], result['genki'], result['score'], result['remaining']) == (9, 13, 0, 9)
+
+
+@pytest.mark.parametrize('phase', ['before', 'after'])
+def test_stage_light_bottom_surface_is_not_a_portrait_border(actual_replay, phase):
+    result = actual_replay[f'fixtures/hif-main-inventory/round2-portrait-light-{phase}.png']
+    assert (result['stamina'], result['genki'], result['score'], result['remaining']) == (9, 13, 0, 12)
+
+
+@pytest.mark.parametrize('index', range(2, 6))
+def test_ability_panel_cannot_supply_a_complete_exam_hud(actual_replay, index):
+    result = actual_replay[f'fixtures/hif-main-inventory/battle-profile-2-abilities-{index:02}.png']
+    assert any(result.get(field) is None for field in ('stamina', 'genki', 'score', 'remaining'))

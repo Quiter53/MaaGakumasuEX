@@ -467,6 +467,9 @@ def main():
         light_snapshot[phase] = {'frame_path': str(args.fixtures / f'round2-bonus-light-{phase}.png')}
     light_result = battle_snapshot(worker, second, light_snapshot)
     assert light_result['battle_start']['total_turns'] == 12
+    for phase in ('before', 'after'):
+        light_snapshot[phase] = {'frame_path': str(args.fixtures / f'round2-portrait-light-{phase}.png')}
+    assert battle_snapshot(worker, second, light_snapshot)['battle_start']['total_turns'] == 12
     checks.append('round2_22_cards_customization_and_all_12_turns_reocr')
     from auto_gakumas_frames import recognize_frame
     from demo.vision.live_adb_recognizer import LiveScreenRecognizer

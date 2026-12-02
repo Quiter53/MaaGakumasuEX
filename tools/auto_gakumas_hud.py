@@ -194,6 +194,14 @@ def player_score_roi(rgb):
             groups[-1].append(x)
         else:
             groups.append([x])
+    def border_rows(profile):
+        # A horizontal border is a thin white run with an outer edge on both
+        # sides. A solid light filling the whole probe is a surface, not a line.
+        white = profile >= .90
+        transitions = np.diff(np.r_[False, white, False].astype(np.int8))
+        return [end - 1 for start, end in zip(np.flatnonzero(transitions == 1), np.flatnonzero(transitions == -1))
+                if 0 < start < end < len(white) and end - start <= 4]
+
     choices = []
     for left_group, right_group in zip(groups, groups[1:]):
         left, right = left_group[-1], right_group[0]
@@ -213,8 +221,8 @@ def player_score_roi(rgb):
             continue
         # When the top is hidden, require the actual bottom-right corner.
         bottom = np.all(rgb[145:170, right-8:right+2, :3] >= 230, axis=2).mean(axis=1)
-        rows = np.flatnonzero(bottom >= .90)
-        if rows.size:
+        rows = border_rows(bottom)
+        if rows:
             y = 145 + int(rows[-1])
             choices.append((max(0, left-1), y-44, right-left+6, 48))
     return choices[0] if len(choices) == 1 else None
