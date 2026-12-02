@@ -23,8 +23,24 @@ POLICY_TOOLS = ('setup_auto_gakumas.py', 'auto_gakumas_source_manifest.json',
                 'auto_gakumas_worker.py', 'auto_gakumas_frames.py', 'auto_gakumas_hand.py',
                 'auto_gakumas_hud.py', 'auto_gakumas_state.py', 'auto_gakumas_effective_cards.py',
                 'auto_gakumas_inventory.py', 'auto_gakumas_snapshot.py')
+PILLOW_WHEEL_SHA256 = 'a6444696fce635783440b7f7a9fc24b3ad10a9ea3f0ab66c5905be1c19ccf17d'
 
 def digest(p):return hashlib.sha256(p.read_bytes()).hexdigest()
+
+
+def sync_policy_image_dependency(target, wheel=None):
+    """Ship the CPython 3.12 Windows image codec used by live policy capture."""
+    site = target / 'python/Lib/site-packages'
+    if wheel is not None:
+        if digest(wheel) != PILLOW_WHEEL_SHA256:
+            raise ValueError('Pillow wheel must match the pinned 11.3.0 cp312 win_amd64 release')
+        with ZipFile(wheel) as archive:
+            for name in archive.namelist():
+                if not (site / name).resolve().is_relative_to(site.resolve()):
+                    raise ValueError(f'Invalid wheel path: {name}')
+            archive.extractall(site)
+    if not (site / 'PIL/Image.py').is_file() or not (site / 'PIL/_imaging.cp312-win_amd64.pyd').is_file():
+        raise ValueError('Runtime lacks Pillow; supply --pillow-wheel pillow-11.3.0-cp312-cp312-win_amd64.whl')
 
 def windows_managed_assets(entry):
     """Resolve the managed assets that the win-x64 host would select."""
@@ -114,7 +130,7 @@ def sync_managed_dependencies(runtime, core, target):
     (target / 'MFAAvalonia.deps.json').write_text(json.dumps(portable, ensure_ascii=False, indent=2), encoding='utf8')
 
 
-def build(runtime,core,target,prerelease=False):
+def build(runtime,core,target,prerelease=False,pillow_wheel=None):
     repo=Path(__file__).resolve().parents[1]
     if target.exists():raise FileExistsError(target)
     # Explicit runtime inputs prevent installed developer files or private
@@ -125,6 +141,7 @@ def build(runtime,core,target,prerelease=False):
             shutil.copytree(runtime/name,target/name,
                 ignore=shutil.ignore_patterns(*EXCLUDE,'*.pyc','*.pyo','*.bak'))
     for name in RUNTIME_FILES:shutil.copy2(runtime/name,target/name)
+    sync_policy_image_dependency(target, pillow_wheel)
     shutil.copytree(repo/'agent',target/'agent',
         ignore=shutil.ignore_patterns('__pycache__','*.pyc','*.md'))
     shutil.copytree(repo/'assets',target,dirs_exist_ok=True)
@@ -190,4 +207,4 @@ def pack(target):
     print(json.dumps({'archive':str(output),'files':len(files),'sha256':sha,'crcAndAllHashesVerified':True}),flush=True)
 
 if __name__=='__main__':
-    a=argparse.ArgumentParser();a.add_argument('--runtime',type=Path,required=True);a.add_argument('--ui-core',type=Path,required=True);a.add_argument('--output',type=Path,required=True);a.add_argument('--prerelease',action='store_true');o=a.parse_args();build(o.runtime,o.ui_core,o.output,o.prerelease)
+    a=argparse.ArgumentParser();a.add_argument('--runtime',type=Path,required=True);a.add_argument('--ui-core',type=Path,required=True);a.add_argument('--output',type=Path,required=True);a.add_argument('--prerelease',action='store_true');a.add_argument('--pillow-wheel',type=Path);o=a.parse_args();build(o.runtime,o.ui_core,o.output,o.prerelease,o.pillow_wheel)

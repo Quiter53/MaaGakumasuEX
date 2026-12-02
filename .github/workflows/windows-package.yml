@@ -76,7 +76,9 @@ jobs:
         run: |
           $version = (Get-Content assets/interface.json -Raw | ConvertFrom-Json).version
           $name = "MaaGakumasuEX-$version-win-x64-portable"
-          python tools/build_ex_release.py --prerelease --runtime "$env:RUNNER_TEMP\runtime-baseline" --ui-core native-ui/MFAAvalonia/bin/Release/net10.0/win-x64/MFAAvalonia.Core.dll --output "$env:RUNNER_TEMP\stage\$name"
+          python -m pip download --only-binary=:all: --no-deps --platform win_amd64 --python-version 312 --implementation cp --abi cp312 Pillow==11.3.0 --dest "$env:RUNNER_TEMP\wheels"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python tools/build_ex_release.py --prerelease --runtime "$env:RUNNER_TEMP\runtime-baseline" --ui-core native-ui/MFAAvalonia/bin/Release/net10.0/win-x64/MFAAvalonia.Core.dll --output "$env:RUNNER_TEMP\stage\$name" --pillow-wheel "$env:RUNNER_TEMP\wheels\pillow-11.3.0-cp312-cp312-win_amd64.whl"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           "PACKAGE_NAME=$name" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
@@ -97,6 +99,8 @@ jobs:
           $run = "$env:RUNNER_TEMP\launch"
           Expand-Archive $zip $run
           Get-Content "$run\PORTABLE_BUILD.json"
+          & "$run\python\python.exe" tools/smoke_portable_agent.py $run
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $shots = "$env:RUNNER_TEMP\ui-verify"
           New-Item -ItemType Directory $shots | Out-Null
           function Invoke-Verify([string]$dir, [string]$out, [string[]]$extra) {

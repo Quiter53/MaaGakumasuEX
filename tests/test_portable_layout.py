@@ -1,10 +1,11 @@
 """The distribution contains runtime inputs, never an installed dev workspace."""
-import importlib.util
 import json
+import importlib.util
 from copy import deepcopy
 from pathlib import Path
-from unittest.mock import patch
 from zipfile import ZipFile
+from unittest.mock import patch
+
 import pytest
 
 
@@ -38,6 +39,8 @@ def test_portable_layout_and_private_settings_boundary(tmp_path, prerelease):
                  'en-US/MFAAvalonia.Core.resources.dll','libs/MFAAvalonia.Core.dll'):
         write(runtime,name,'must not ship')
     write(runtime,'python/Lib/pkg/__init__.py','')
+    write(runtime,'python/Lib/site-packages/PIL/Image.py','')
+    write(runtime,'python/Lib/site-packages/PIL/_imaging.cp312-win_amd64.pyd','')
     write(repo,'agent/main.py')
     write(repo,'agent/custom/reco/README.md','developer note')
     write(repo,'assets/interface.json','{"version":"v2.0.3"}')
@@ -224,3 +227,19 @@ def test_rid_build_uses_flattened_platform_assembly(managed_dependencies):
     (core.parent / windows_asset).unlink()
     builder.sync_managed_dependencies(runtime, core, target)
     assert (target / 'libs/System.Security.Cryptography.Pkcs.dll').read_text('utf8') == 'flattened windows pkcs'
+
+
+def test_missing_policy_image_codec_stops_packaging(managed_dependencies):
+    builder, _, _, target, _, _ = managed_dependencies
+    with pytest.raises(ValueError, match='Runtime lacks Pillow'):
+        builder.sync_policy_image_dependency(target)
+
+
+def test_unverified_policy_wheel_is_not_extracted(managed_dependencies):
+    builder, _, _, target, _, _ = managed_dependencies
+    wheel = target.parent / 'wrong.whl'
+    with ZipFile(wheel, 'w') as archive:
+        archive.writestr('PIL/Image.py', 'unverified')
+    with pytest.raises(ValueError, match='pinned'):
+        builder.sync_policy_image_dependency(target, wheel)
+    assert not (target / 'python').exists()
