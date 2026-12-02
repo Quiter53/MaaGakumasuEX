@@ -50,8 +50,18 @@ def test_owned_effect_icon_grouping_preserves_duration_and_wrapped_numbers():
     condition = line('やる気が3以上の場合', 111, 403, 245)
     assert owned_effect_lines({'lines': [mixed_icon, condition]}) == [condition]
     # Letters and digits in prose or a wide text box remain meaningful text.
-    for token in (line('1S2', 76, 401, 80), line('12', 76, 401, 36)):
+    for token in (line('1S2', 76, 401, 80), line('12', 50, 401, 20)):
         assert owned_effect_lines({'lines': [token, condition]}) == [token, condition]
+    numeric_glyph = line('155', 32, 254, 28)
+    cost_text = line('やる気消費2', 59, 254, 148)
+    assert owned_effect_lines({'lines': [numeric_glyph, cost_text]}) == [cost_text]
+    # Keep real quantities after a label, on wrapped rows, and before a
+    # duration phrase, irrespective of how many digits OCR recognized.
+    for number, label in ((line('155', 220, 254, 28), cost_text),
+                          (line('155', 32, 290, 28), cost_text),
+                          (line('12', 32, 254, 28), line('ターンの間', 60, 254, 130)),
+                          (line('320', 32, 254, 80), line('好印象', 112, 254, 100))):
+        assert owned_effect_lines({'lines': [number, label]}) == [number, label]
     heart_icon = line('C', 203, 170, 20)
     stamina_label = line('体力消費3', 240, 162, 112)
     assert owned_effect_lines({'lines': [heart_icon, stamina_label]}) == [stamina_label]

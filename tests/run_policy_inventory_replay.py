@@ -29,7 +29,7 @@ def main():
     ocr_reader = MaaOCR(ROOT / 'assets/resource/base')
     api = load_upstream(args.source)
     db = api.DB(str(args.source / 'gakumas_library.db'))
-    from auto_gakumas_hand import _catalog, canonical_card_title, title_key
+    from auto_gakumas_hand import _catalog, title_key, canonical_card_title
     catalog_names = [row['name'] for row in _catalog(db)]
     for name in catalog_names:
         canonical = canonical_card_title(name, catalog_names)
@@ -211,7 +211,7 @@ def main():
                 from auto_gakumas_inventory import joined, owned_effect_lines
                 from auto_gakumas_effective_cards import reconcile_description
                 parsed, edits = reconcile_description(discount_row, joined(owned_effect_lines(discount['current_effect'])))
-                assert edits == [{'variable': 'cost:stamina', 'before': 4, 'after': 3}]
+                assert edits == [{'variable': 'cost:stamina', 'before': 4, 'after': 3}], (edits, discount)
                 assert parsed['cost'][0]['actions'][0]['rhs']['value'] == 3
                 heart_path = args.fixtures / 'owned-support-stamina-heart-icon.png'
                 heart_effect = reader.read_owned_effect(pixels(heart_path), heart_path)
@@ -437,6 +437,8 @@ def main():
                     record['lines'] = read(record, [40, 25, 640, 715])
                 return True
             except Exception as error:
+                import traceback
+                traceback.print_exc()
                 errors.append(repr(error))
                 return False
     from custom.reco.hif import ProduceHIFSelectedCardReward
@@ -473,6 +475,9 @@ def main():
     assert resolved['id'] == star['id'] and overlay is None
     heart = exact_card(db, '心が跳ねるままに+')
     heart_pixels = np.asarray(Image.open(args.fixtures / 'heart-cost-spelling.png').convert('RGB'))
+    resolved, overlay = resolve_detail_frame(db, [heart['id']], ocr_reader, heart_pixels)
+    assert resolved['id'] == heart['id'] and overlay is None
+    heart_pixels = np.asarray(Image.open(args.fixtures / 'heart-motivation-icon-digits.png').convert('RGB'))
     resolved, overlay = resolve_detail_frame(db, [heart['id']], ocr_reader, heart_pixels)
     assert resolved['id'] == heart['id'] and overlay is None
     checks.append('real_effect_cost_spelling_preserves_card_and_numbers')

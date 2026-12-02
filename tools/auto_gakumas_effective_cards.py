@@ -70,7 +70,11 @@ def effect_text_lines(lines, *, box_key='bbox'):
         # supplies the meaning; Latin prose elsewhere is retained.
         letter_icon = (raw.isascii() and raw.isalnum() and any(c.isalpha() for c in raw)
                        and right-x <= 1.5*(bottom-y))
-        icon_text = len(raw) <= 1 or bool(re.fullmatch(r'\+\d', raw)) or letter_icon
+        # OCR can render the same square glyph as digits (e.g. 155). Only
+        # a tightly adjacent, complete stat label establishes this as an
+        # icon; a standalone/wrapped number remains part of the effect.
+        digit_icon = (len(raw) > 1 and raw.isascii() and raw.isdigit() and right-x <= 1.5*(bottom-y))
+        icon_text = len(raw) <= 1 or bool(re.fullmatch(r'\+\d', raw)) or letter_icon or digit_icon
         numeric_icon = bool(re.fullmatch(r'\+?\d', raw))
         # Single-character grammatical continuations can wrap onto the next
         # effect row. They are words even without their original punctuation.
@@ -78,7 +82,8 @@ def effect_text_lines(lines, *, box_key='bbox'):
             icon_text = False
         if icon_text and any(
             len(compact(other['text'])) > 1
-            and (not (numeric_icon or letter_icon) or compact(other['text']).startswith(labels))
+            and (not (numeric_icon or letter_icon or digit_icon) or compact(other['text']).startswith(labels))
+            and (not digit_icon or -.5*(bottom-y) <= bounds(other)[0]-right <= .5*(bottom-y))
             and bounds(other)[0] > (x+right)/2
             and abs((bounds(other)[1]+bounds(other)[3]-y-bottom)/2) <= 12
             for other in lines
