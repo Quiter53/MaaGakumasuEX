@@ -126,7 +126,7 @@ def main():
                 checks.append('real_support_enhanced_owned_identity_and_missing_effect_negatives')
                 from auto_gakumas_inventory import exact_card, customization_levels
                 row = exact_card(db, 'びしっとキメ顔+')
-                for name in ('owned-custom106-icon-zero.png', 'custom106-turn-word.png'):
+                for name in ('owned-custom106-icon-zero.png', 'custom106-turn-word.png', 'owned-custom106-cost-no-minus.png'):
                     owned_record = {'source': 'owned_effect', 'frame_path': str(args.fixtures / name)}
                     for key, roi in (('lines', [185, 155, 510, 235]), ('count', [91, 210, 35, 35]), ('cost', [630, 105, 65, 50])):
                         owned_record[key] = read(owned_record, roi)

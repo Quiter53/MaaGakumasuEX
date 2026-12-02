@@ -10,6 +10,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from auto_gakumas_effective_cards import EffectiveCardError, detail_body, reconcile_description
 
 
+def test_owned_expense_uses_observed_magnitude_not_a_required_minus():
+    from auto_gakumas_inventory import owned_cost
+
+    for text in ('-5', '5', '５', '-12', '0'):
+        assert owned_cost({'cost': [{'text': text}]}) == abs(int(text))
+    for texts in ([], ['+5'], ['5.0'], ['5', '2'], [''], ['100'], ['体力5']):
+        with pytest.raises(ValueError):
+            owned_cost({'cost': [{'text': text} for text in texts]})
+
+
 def test_exam_wording_preserves_start_trigger_and_battle_upgrade_duration():
     from auto_gakumas_effective_cards import description_text
     assert description_text('試験・ステージ開始時手札に入る') == description_text('レッスン開始時手札に入る')

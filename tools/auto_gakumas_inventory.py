@@ -36,6 +36,19 @@ def exact_card(db, title):
     return matches[0]
 
 
+def owned_cost(record):
+    """Read the magnitude from the fixed expense field of an owned card.
+
+    OCR may omit the tiny minus over the heart/diamond. The effect AST
+    identifies the spent resource and direction; this field supplies its
+    numeric magnitude, never a signed effect or a guessed catalog value.
+    """
+    texts = [unicodedata.normalize('NFKC', r['text']).strip() for r in record['cost']]
+    if len(texts) != 1 or not re.fullmatch(r'-?\d{1,2}', texts[0]):
+        raise ValueError('持有牌费用数值未确认')
+    return int(texts[0].lstrip('-'))
+
+
 def inventory_card(db, record):
     """Separate an owned upgraded card from its current support enhancement.
 
@@ -52,9 +65,7 @@ def inventory_card(db, record):
         raise ValueError('当前强化卡缺少完整效果：' + title)
     from auto_gakumas_effective_cards import reconcile_description
     parsed, _ = reconcile_description(row, joined(owned_effect_lines(effect)))
-    costs = [unicodedata.normalize('NFKC', r['text']).strip() for r in effect['cost']]
-    if len(costs) != 1 or not re.fullmatch(r'-\d{1,2}', costs[0]):
-        raise ValueError('当前强化卡费用未确认：' + title)
+    owned_cost(effect)
     actions = parsed.get('cost', [])
     if len(actions) != 1 or len(actions[0].get('actions', [])) != 1:
         raise ValueError('当前强化卡费用结构未接入：' + title)
@@ -107,14 +118,13 @@ def customization_from_owned_effect(db, row, record):
         raise ValueError('持有牌专精层数未确认')
     count = int(counts[0])
     parsed, _ = reconcile_description(row, joined(owned_effect_lines(record)))
-    costs = [unicodedata.normalize('NFKC', r['text']).strip() for r in record['cost']]
-    costs = [int(t[1:]) for t in costs if re.fullmatch(r'-\d{1,2}', t)]
-    if len(costs) != 1 or len(parsed.get('cost', [])) != 1 or len(parsed['cost'][0].get('actions', [])) != 1:
+    cost = owned_cost(record)
+    if len(parsed.get('cost', [])) != 1 or len(parsed['cost'][0].get('actions', [])) != 1:
         raise ValueError('持有牌专精费用未确认')
     assignment = parsed['cost'][0]['actions'][0]
     if assignment.get('op') != '-=' or assignment.get('rhs', {}).get('type') != 'number':
         raise ValueError('持有牌费用结构未接入')
-    assignment['rhs']['value'] = costs[0]
+    assignment['rhs']['value'] = cost
     options = [db.get_customization_by_id(cid) for cid in json.loads(row['available_customization_ids_json'])]
     matches = []
     for levels in product(*(range(int(option['max_level'])+1) for option in options)):
