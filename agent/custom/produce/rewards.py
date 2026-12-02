@@ -362,7 +362,7 @@ class ProduceChooseRewardAuto(CustomAction):
     def _policy_reward_controls(context, experiment, budget, counts, attempts):
         if getattr(experiment, 'continuous', False) is not True:
             return None
-        from custom.hif_selection_route import active_profile, _state
+        from custom.hif_selection_route import _state, active_profile
         if active_profile(context) is None:
             return None
         day = _state(context).get('day')
@@ -1320,8 +1320,8 @@ class ProduceChooseRewardAuto(CustomAction):
             return True
         if self._reward_overlay(context, image):
             return self._fallback_select(context, image)
-        from custom.policy_experiment import current as experiment_session
         from custom.removal import selected_card_box_matches
+        from custom.policy_experiment import current as experiment_session
 
         experiment = experiment_session(context)
         if getattr(experiment, "controls_cards", False) is True:
@@ -1555,12 +1555,24 @@ class ProduceHIFChangeSourceAuto(ProduceHIFAttributeBase):
 
         return ProduceShoppingAuto._choose_removal_candidate(candidates, blacklist, whitelist, replacement)
 
+    @staticmethod
+    def _source_key(item):
+        from .shop import ProduceShoppingAuto
+        if 'policy_score' in item:
+            return (item['policy_score'], 0, item['name_confidence'], -item['box'][1], -item['box'][0])
+        return ProduceShoppingAuto._removal_key(item)
+
     def _choose_for_exchange(self, candidates, blacklist, whitelist, replacement):
         from custom.deck_scan import scan_identity_known
 
         from .shop import ProduceShoppingAuto
 
         key = getattr(self, "_self_exchange_key", None)
+        if getattr(self, '_policy_exchange_ranking', None):
+            eligible = [dict(item, delete_rank=0) for item in candidates
+                        if 'policy_score' in item and item.get('selectable') is not False
+                        and scan_identity_known(item) and (not key or item.get('name_key') == key)]
+            return max(eligible, key=self._source_key, default=None)
         if key:
             # Replacing the last copy with the same card does not consume
             # that protected copy. No unrelated source is permitted here.
@@ -1605,7 +1617,7 @@ class ProduceHIFChangeSourceAuto(ProduceHIFAttributeBase):
         return sorted(boxes, key=lambda box: (box[1], box[0]))
 
     @staticmethod
-    def _source_frames_stable(previous, current) -> bool:
+    def _source_frames_stable(previous, current, *, layout_only=False) -> bool:
         """Match deck tiles spatially: one-pixel row jitter can reorder them."""
         if not previous or not current or len(previous) != len(current):
             return False
@@ -1618,7 +1630,7 @@ class ProduceHIFChangeSourceAuto(ProduceHIFAttributeBase):
             if len(matches) != 1:
                 return False
             paired.append(remaining.pop(matches[0]))
-        return ProduceChooseRewardAuto._reward_frames_stable(previous, tuple(paired))
+        return layout_only or ProduceChooseRewardAuto._reward_frames_stable(previous, tuple(paired))
 
     def _page(self, context: Context, *, change=True) -> Optional[tuple]:
         from custom.hif import is_hif_change_source
@@ -1647,7 +1659,7 @@ class ProduceHIFChangeSourceAuto(ProduceHIFAttributeBase):
                 # Wait for geometry/art to settle before the expensive visual
                 # identity pass. YOLO result order is not card identity.
                 signature = reward._scene_signature(image, [{"box": box} for box in boxes])
-                if boxes and self._source_frames_stable(previous, signature):
+                if boxes and self._source_frames_stable(previous, signature, layout_only=bool(getattr(self, '_policy_exchange_ranking', None))):
                     if not self._self_exchange_matches(image):
                         return None
                     evaluated = reward._evaluate(context, image, verified_boxes=boxes, read_extra_action=False, diagnostics=False)
@@ -1793,7 +1805,8 @@ class ProduceHIFChangeSourceAuto(ProduceHIFAttributeBase):
             # this UI toggles selection off on a second click.
             if not selected_card_box_matches(image, selected["box"]):
                 ProduceChooseRewardAuto._click_card(context, selected)
-        logger.info(f"HIF换出牌：{selected['name']} rarity={selected['rarity']} 删除优先级={selected['delete_rank']} box={selected['box']}")
+        ranking = f"auto-gakumas 分数={selected['policy_score']}" if 'policy_score' in selected else f"删除优先级={selected['delete_rank']}"
+        logger.info(f"HIF换出牌：{selected['name']} rarity={selected['rarity']} {ranking} box={selected['box']}")
         clicked = False
         identity_frames = 0
         before = None
@@ -1823,6 +1836,10 @@ class ProduceHIFChangeSourceAuto(ProduceHIFAttributeBase):
                 logger.info(f"换出候选「{selected['name']}」已置灰，重新筛选可选牌")
                 return False
             exact = read_selected_card(context, image, change=True) if selected_card_box_matches(image, selected["box"]) else None
+            if exact and selected.get('policy_title'):
+                from custom.policy_exchange import source_title
+                if source_title(context, image) != selected['policy_title']:
+                    exact = None
             identity_frames = (
                 identity_frames + 1 if exact and exact["name_key"] == selected["name_key"] and exact["rarity"] == selected["rarity"] else 0
             )
@@ -1865,6 +1882,15 @@ class ProduceHIFChangeSourceAuto(ProduceHIFAttributeBase):
         replacement = set(replacement_section.get("cards", [])) if replacement_section.get("enabled") else set()
         node = context.get_node_data("ProduceHIFChangeSourceFlag") or {}
         strict = node.get("attach", {}).get("fast_hit", True) is False
+        from custom.policy_experiment import current as experiment_session
+        experiment = experiment_session(context)
+        self._policy_exchange_ranking = None
+        if getattr(experiment, 'controls_cards', False) is True:
+            self._policy_exchange_ranking = experiment.exchange_ranking(context)
+            if not self._policy_exchange_ranking:
+                return False
+            strict = True
+            self._policy_exchange_output = experiment.output
         self._removal_search_policy = (black, white, replacement, strict)
         for _ in range(2):
             initial_page = self._rewind_source(context)
@@ -1872,9 +1898,14 @@ class ProduceHIFChangeSourceAuto(ProduceHIFAttributeBase):
                 return self._defer_source(context, "牌库画面暂未稳定")
             selected = self._scan_source(context, black, white, replacement, initial_page=initial_page, strict=strict)
             if selected is None:
+                if self._policy_exchange_ranking:
+                    experiment.stop(context, '换出评分已有结果，但未核实对应的可选卡牌')
+                    return False
                 reason = "同名旧牌尚未确认可选，暂不换出其他牌" if self._self_exchange_key else "本次扫描未定位到可换候选"
                 return self._defer_source(context, reason)
             if self._submit(context, selected):
+                if self._policy_exchange_ranking:
+                    experiment._record({'op': 'exchange_submitted', 'selected': selected})
                 if not context.tasker.stopping and not self._interrupted:
                     self_exchange_target(context, None, write=True)
                 self._source_retry_log = None
@@ -1898,6 +1929,7 @@ class ProduceHIFChangeSourceAuto(ProduceHIFAttributeBase):
         shop = ProduceShoppingAuto()
         shop._disconnect_detected = False
         choose = self._choose_for_exchange if change else shop._choose_delete_candidate
+        rank_key = self._source_key if change else shop._removal_key
         best = None
         best_page = 0
         page = -1
@@ -1943,12 +1975,16 @@ class ProduceHIFChangeSourceAuto(ProduceHIFAttributeBase):
             reused = sum(bool(item.get("identity_verified")) for item in evaluated)
             shop._deck_identity_cache = identities
             shop._deck_image = image
-            evaluated = shop._probe_removal_candidates(
-                context, evaluated, black, white, replacement, change=change, strict=strict, incumbent=best
-            )
+            if change and getattr(self, '_policy_exchange_ranking', None):
+                from custom.policy_exchange import probe_page
+                evaluated = probe_page(self, context, image, evaluated, self._policy_exchange_ranking)
+            else:
+                evaluated = shop._probe_removal_candidates(
+                    context, evaluated, black, white, replacement, change=change, strict=strict, incumbent=best
+                )
             identities.remember(image, evaluated)
             observations.append((image, [dict(item, detail_selected=False) for item in evaluated]))
-            if shop._disconnect_detected:
+            if shop._disconnect_detected or getattr(self, '_interrupted', False):
                 self._interrupted = True
                 return None
             if copies:
@@ -1961,12 +1997,16 @@ class ProduceHIFChangeSourceAuto(ProduceHIFAttributeBase):
                 for number, (saved_image, items) in enumerate(observations):
                     known_items = [c for c in identities.restore(saved_image, items) if scan_identity_known(c)]
                     choice = choose(with_owned_counts(known_items, counts), black, white, replacement)
-                    if choice and (best is None or shop._removal_key(choice) > shop._removal_key(best)):
+                    if choice and (best is None or rank_key(choice) > rank_key(best)):
                         best, best_page = choice, number
             verified = [item for item in evaluated if scan_identity_known(item)]
             candidate = choose(verified, black, white, replacement)
-            if candidate and (best is None or ProduceShoppingAuto._removal_key(candidate) > ProduceShoppingAuto._removal_key(best)):
+            if candidate and (best is None or rank_key(candidate) > rank_key(best)):
                 best, best_page = candidate, page
+            policy_ranking = getattr(self, '_policy_exchange_ranking', None) if change else None
+            if candidate and policy_ranking and candidate['policy_score'] == max(row['score'] for row in policy_ranking):
+                logger.info(f"auto-gakumas 换出：已核实完整持有牌组的最高分候选「{candidate['name']}」，停止翻页")
+                return candidate
             if candidate and candidate["delete_rank"] == 5:
                 logger.info(f"限一换牌：使用同名旧牌「{candidate['name']}」，持有数量不增加")
                 return candidate
@@ -2064,7 +2104,11 @@ class ProduceHIFChangeSourceAuto(ProduceHIFAttributeBase):
             ]
             if possible:
                 shop._deck_image = image
-                checked = shop._probe_removal_candidates(context, possible[:1], black, white, replacement, change=change)
+                if change and getattr(self, '_policy_exchange_ranking', None):
+                    from custom.policy_exchange import probe_page
+                    checked = probe_page(self, context, image, possible, self._policy_exchange_ranking)
+                else:
+                    checked = shop._probe_removal_candidates(context, possible[:1], black, white, replacement, change=change)
                 if shop._disconnect_detected:
                     self._interrupted = True
                     return None

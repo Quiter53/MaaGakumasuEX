@@ -450,6 +450,9 @@ class ExperimentSession:
                 self.battle_decided = True
                 self.last_battle = {"decision_id": result.get("decision_id"), "index": index, "candidates": rows}
             elif kind == "reward":
+                if reward_layout == 'change':
+                    self.exchange_target_id = next((proof['card_id'] for proof in result.get('mapping', [])
+                                                    if proof.get('index') == index), None)
                 self.battle_invalid_reason = None
                 self.battle_decided = False
                 self.battle_prepared = False
@@ -477,6 +480,19 @@ class ExperimentSession:
                 self.stop(context, "实际出牌与策略决策不一致，停止并保留本场记录")
             return
         self.invalidate_battle(context, "首个出牌决策已完成" if confirmed else "EX 执行了另一张牌，实验状态未继续推演")
+
+    def exchange_ranking(self, context):
+        target = getattr(self, 'exchange_target_id', None)
+        if type(target) is not int:
+            self.stop(context, '换入牌身份未记录，请从换入目标页继续')
+            return None
+        reply = self._call(context, 'rank_exchange_sources', {'target_id': target})
+        ranking = (reply or {}).get('result', {}).get('ranking')
+        if (reply or {}).get('ok') is not True or not ranking:
+            self.stop(context, (reply or {}).get('error', {}).get('message', '换出评分未返回候选'))
+            return None
+        self._record({'op': 'exchange_ranking', 'target_id': target, 'reply': reply})
+        return ranking
 
 
 def configure(context, path=None, params=None):

@@ -473,6 +473,11 @@ class PolicyWorker:
         if type(removal) is not bool:
             raise BridgeError("invalid_request", "for_removal must be boolean")
         pid, effect, guide = self.agent._resolve_idol_and_effect(None, p_idol_id=self.loadout["p_idol_id"])
+        change = request.get('change', False)
+        if type(change) is not bool:
+            raise BridgeError('invalid_request', 'change must be boolean')
+        unwanted = self.agent._deck_has_removable_unwanted_card(
+            target_effect=effect, guide=guide, plan=self.loadout['plan'], p_idol_id=pid, ignore_upgrade=True) if change else None
         ranked, ids = [], set()
         for candidate in candidates:
             require_object(candidate, "candidate", ("candidate_id", "card_id", "title", "desc", "is_customized"))
@@ -487,10 +492,34 @@ class PolicyWorker:
                 card_id=candidate["card_id"], title=candidate["title"], desc=candidate["desc"],
                 target_effect=effect, guide=guide, plan=self.loadout["plan"], p_idol_id=pid,
                 for_removal=removal, is_customized=candidate["is_customized"],
+                in_change_pickup=change, has_removable_unwanted=unwanted,
             )
             ranked.append({"candidate_id": candidate_id, "card_id": candidate["card_id"], "score": score})
         ranked.sort(key=lambda row: row["score"], reverse=True)
         return {"ranking": ranked, "choice_id": ranked[0]["candidate_id"], "score_kind": "upstream_heuristic_card_rank"}
+
+    def _rank_exchange_sources(self, request):
+        if self.battle_started and not self.battle_finished():
+            raise BridgeError('active_battle', '战斗中不能换出持有牌')
+        target = self._card(request.get('target_id'))
+        self.agent._came_from_change_pickup = True
+        self.agent._pending_change_gain_base_id = int(target.get('base_id') or target['id'])
+        pid, effect, guide = self.agent._resolve_idol_and_effect(None, p_idol_id=self.loadout['p_idol_id'])
+        unwanted = self.agent._deck_has_removable_unwanted_card(
+            target_effect=effect, guide=guide, plan=self.loadout['plan'], p_idol_id=pid, ignore_upgrade=True)
+        ranking = []
+        for cid in dict.fromkeys(self.loadout['deck_ids']):
+            row = self._card(cid)
+            customizations = self.loadout.get('card_customizations', {})
+            customized = bool(customizations.get(cid) or customizations.get(str(cid)))
+            score = self.agent._score_skill_card(
+                card_id=cid, title=row['name'], desc=row.get('description') or '',
+                target_effect=effect, guide=guide, plan=self.loadout['plan'], p_idol_id=pid,
+                for_removal=True, is_customized=customized, has_removable_unwanted=unwanted,
+                check_same_card=True, ignore_upgrade=True)
+            ranking.append({'card_id': cid, 'title': row['name'], 'score': score, 'customized': customized})
+        ranking.sort(key=lambda row: row['score'], reverse=True)
+        return {'ranking': ranking, 'target_id': target['id'], 'score_kind': 'upstream_change_removal'}
 
     def reward_decision(self, candidates, controls):
         """Use the pinned reward policy with only controls verified on this page."""
@@ -597,6 +626,8 @@ class PolicyWorker:
             return self._action_receipt(request)
         if op == "rank_cards":
             return self._rank_cards(request)
+        if op == 'rank_exchange_sources':
+            return self._rank_exchange_sources(request)
         raise BridgeError("invalid_request", f"Unknown operation {op!r}")
 
     def handle(self, request: Any) -> dict:

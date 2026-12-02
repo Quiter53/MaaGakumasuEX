@@ -23,6 +23,27 @@ def stage(multiplier=1.25, turns=4):
             'turn_schedule': [{'attribute': 'Da', 'multiplier': multiplier} for _ in range(turns)]}
 
 
+def test_exchange_scores_owned_variants_and_protects_customization(worker):
+    reply = worker.handle({'op': 'rank_exchange_sources', 'target_id': 127})
+    assert reply['ok'], reply
+    ranking = reply['result']['ranking']
+    assert ranking[0]['card_id'] == 23  # Generated trouble is removable first.
+    assert {row['card_id'] for row in ranking} == set(worker.loadout['deck_ids'])
+    customized = next(row for row in ranking if row['card_id'] == 305)
+    assert customized['customized'] and customized['score'] == -18000
+    worker.battle_started = True
+    assert worker.handle({'op': 'rank_exchange_sources', 'target_id': 127})['error']['code'] == 'active_battle'
+
+
+def test_exchange_same_card_keeps_a_deck_without_unwanted_cards(worker):
+    worker.loadout['deck_ids'] = [123, 123, 171]
+    worker.tracker.produce_deck = [123, 123, 171]
+    reply = worker.handle({'op': 'rank_exchange_sources', 'target_id': 123})
+    assert reply['ok'], reply
+    assert reply['result']['ranking'][0]['card_id'] == 123
+    assert reply['result']['ranking'][0]['score'] == 500
+
+
 @pytest.mark.parametrize('change', [
     {'turn_schedule': []}, {'total_turns': True}, {'schedule_source': 'guess'},
     {'turn_schedule': [{'attribute': 'Da', 'multiplier': 0}] * 4},

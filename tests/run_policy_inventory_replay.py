@@ -49,6 +49,21 @@ def main():
     class Replay(CustomAction):
         def run(self, context, argv):
             try:
+                from custom.hif import is_hif_change_source
+                from custom.removal import read_selected_card
+                from custom.policy_exchange import title_key, source_title
+                for cid in (585, 713, 136):
+                    frame = pixels(args.fixtures / f'exchange-source-{cid}.png')
+                    assert is_hif_change_source(context, frame), ('exchange scene', cid)
+                    actual = source_title(context, frame)
+                    assert actual == title_key(db.get_card_by_id(cid)['name']), (cid, actual, db.get_card_by_id(cid)['name'])
+                    assert read_selected_card(context, frame, change=True) is not None, ('selected title', cid)
+                    checks.append(f'exchange_full_title_cost_separated_{cid}')
+                for suffix in ('before', 'after'):
+                    frame = pixels(args.fixtures / f'exchange-no-selection-{suffix}.png')
+                    assert read_selected_card(context, frame, change=True) is None, ('negative identity', suffix)
+                    assert source_title(context, frame) not in {title_key(db.get_card_by_id(cid)['name']) for cid in (585, 713, 136)}
+                checks.append('unselected_and_target_pages_not_source_identities')
                 def read(record, roi):
                     rows = ocr(context, pixels(record['frame_path']), roi, ['.*'])
                     return [{'text': r.text, 'box': list(r.box), 'score': r.score} for r in rows]
@@ -286,7 +301,7 @@ def main():
     ocr_reader.resource.register_custom_action('ReplayPolicyInventory', Replay())
     job = ocr_reader.tasker.post_task('ReplayPolicyInventory', {'ReplayPolicyInventory': {
         'recognition': 'DirectHit', 'action': 'Custom', 'custom_action': 'ReplayPolicyInventory'}}).wait()
-    assert job.succeeded and not errors and len(checks) == 10, errors or checks
+    assert job.succeeded and not errors and len(checks) == 14, errors or checks
     loadout = build_inventory(api, db, documents['inventory'], documents['profile'])
     worker = SimpleNamespace(db=db, loadout=loadout, _frame_reader=SimpleNamespace(ocr=ocr_reader))
     result = battle_snapshot(worker, loadout, documents['battle'])

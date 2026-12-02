@@ -354,7 +354,8 @@ def _handle_continuous_frame(worker, request, document, digest):
         controls = request.get('reward_controls')
         if controls is not None and layout != 'reward':
             raise BridgeError('invalid_reward_controls', '换牌页面不能调用奖励再抽选')
-        result = worker.reward_decision(candidates, controls) if controls is not None else worker._rank_cards({'candidates': candidates})
+        result = worker.reward_decision(candidates, controls) if controls is not None else worker._rank_cards(
+            {'candidates': candidates, 'change': layout == 'change'})
         return {**result, 'engine': 'auto_gakumas', 'index': result['choice_id'], 'scope': 'acquisition_rank',
                 'mapping': [{'index': index, 'card_id': card.card_id, 'name': card.name,
                              'box': [card.bbox.xmin, card.bbox.ymin, card.bbox.width, card.bbox.height]}

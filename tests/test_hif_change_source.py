@@ -2,15 +2,15 @@
 
 import sys
 import unittest
-from pathlib import Path
 from types import SimpleNamespace
+from pathlib import Path
 from unittest.mock import Mock, patch
 
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "agent"))
-from custom.produce.rewards import ProduceHIFChangeSourceAuto, ProduceChooseRewardAuto
 from custom.hif import is_hif_change_source
+from custom.produce.rewards import ProduceChooseRewardAuto, ProduceHIFChangeSourceAuto
 
 
 def frame(enabled=False):
@@ -48,6 +48,37 @@ class Controller:
 
 
 class HIFSourceTest(unittest.TestCase):
+
+    def test_experiment_selects_scored_ssr_without_old_replacement_list(self):
+        action = ProduceHIFChangeSourceAuto()
+        action._policy_exchange_ranking = [{'card_id': 585, 'score': 650}]
+        scored = dict(card('support', 'SSR'), policy_score=650, policy_id=585, policy_title='support+')
+        unknown = dict(card('unknown', 'N'), identity_verified=False, name_confidence=0)
+        result = action._choose_for_exchange([unknown, scored], set(), set(), set())
+        self.assertEqual('support', result['name'])
+        self.assertIsNone(action._choose_for_exchange([dict(scored, selectable=False)], set(), set(), set()))
+        action._policy_exchange_ranking = None
+        self.assertIsNone(action._choose_for_exchange([scored], set(), set(), set()))
+
+    def test_experiment_layout_stability_keeps_geometry_checks_for_foil(self):
+        before = (([80, 637, 118, 118], np.zeros((5, 5, 3))),)
+        after = (([80, 637, 118, 118], np.ones((5, 5, 3))),)
+        self.assertTrue(ProduceHIFChangeSourceAuto._source_frames_stable(before, after, layout_only=True))
+        moved = (([80, 650, 118, 118], np.ones((5, 5, 3))),)
+        self.assertFalse(ProduceHIFChangeSourceAuto._source_frames_stable(before, moved, layout_only=True))
+
+    def test_verified_global_policy_maximum_does_not_scan_more_pages(self):
+        action = ProduceHIFChangeSourceAuto()
+        action._policy_exchange_ranking = [{'card_id': 585, 'score': 650}, {'card_id': 136, 'score': -100}]
+        controller = Controller()
+        ctx = self.context(controller)
+        chosen = dict(card('support', 'SSR'), policy_score=650, policy_id=585, policy_title='support+')
+        with patch.object(action, '_page', return_value=(frame(), [chosen])), \
+             patch.object(action, '_scroll') as scroll, \
+             patch('custom.policy_exchange.probe_page', return_value=[chosen]):
+            result = action._scan_source(ctx, set(), set(), set(), strict=True)
+        self.assertEqual(585, result['policy_id'])
+        scroll.assert_not_called()
     def setUp(self):
         # These tests exercise ranking/submission from the first page. Actual
         # scrollbar/rewind behavior has dedicated crosspage_audit tests.
