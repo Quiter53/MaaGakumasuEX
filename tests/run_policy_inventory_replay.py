@@ -85,6 +85,27 @@ def main():
                     assert [len(r) for r in rows] == expected, (name, [len(r) for r in rows])
                     checks.append(name)
                 checks.append('all_panels_reocr')
+                from auto_gakumas_inventory import inventory_card
+                from custom.policy_inventory import PolicyInventoryReader
+                enhanced_path = args.fixtures / 'owned-support-cost-enhancement.png'
+                enhanced_pixels = pixels(enhanced_path)
+                reader = PolicyInventoryReader(context, args.output.parent / 'enhanced-replay')
+                title_rows = ocr(context, enhanced_pixels, [180, 105, 440, 55], ['.*'])
+                enhanced = {'title': ''.join(r.text for r in title_rows),
+                            'current_effect': reader.read_owned_effect(enhanced_pixels, enhanced_path)}
+                assert enhanced['title'] == '冒険心++', enhanced
+                assert inventory_card(db, enhanced)['id'] == exact_card(db, '冒険心+')['id']
+                assert enhanced['current_effect']['cost'][0]['text'] == '-1'
+                for invalid in ({'title': '冒険心++'},
+                                dict(enhanced, current_effect=reader.read_owned_effect(
+                                    pixels(args.fixtures / 'home-negative.png'), enhanced_path))):
+                    try:
+                        inventory_card(db, invalid)
+                    except ValueError:
+                        pass
+                    else:
+                        raise AssertionError('Enhanced identity accepted without its observed effect')
+                checks.append('real_support_enhanced_owned_identity_and_missing_effect_negatives')
                 from auto_gakumas_inventory import exact_card, customization_levels
                 row = exact_card(db, 'びしっとキメ顔+')
                 for name in ('owned-custom106-icon-zero.png', 'custom106-turn-word.png'):
@@ -167,6 +188,34 @@ def main():
                 assert tracker.valid and list(map(len, kept)) == [3, 4]
                 assert min(c['box'][1] for c in kept[-1])-418 == 264
                 checks.append('real_toggle_occlusion_defers_partial_row_and_keeps_full_overlap')
+                from custom.owned_deck import same_row
+                from custom.policy_inventory import same_verified_row
+                overlap_rows = []
+                for phase, row_index in [('before', 1), ('after', 0)]:
+                    grid = pixels(args.fixtures / f'foil-overlap-{phase}.png')
+                    row = page_rows(context, grid, read_names=False, allow_sections=True)[row_index]
+                    for i, cell in enumerate(row):
+                        frame = pixels(args.fixtures / f'foil-row-{phase}-{i}.png')
+                        titles = ocr(context, frame, [180, 105, 440, 55], ['.*'])
+                        title = ''.join(r.text for r in titles)
+                        cell.update(name_key=title, policy_detail={'title': title})
+                    overlap_rows.append(row)
+                assert not same_row(*overlap_rows)  # Real foil pixels changed.
+                assert same_verified_row(*overlap_rows)
+                tracker = RowCounts(4, {'__complete_deck__'}, row_match=same_verified_row)
+                tracker.add([overlap_rows[0]])
+                tracker.add([overlap_rows[1]])
+                assert tracker.valid and len(tracker.rows) == 1
+                assert '__complete_deck__' in tracker.result()
+                unknown = copy.deepcopy(overlap_rows[1]); unknown[0].pop('policy_detail')
+                assert not same_verified_row(overlap_rows[0], unknown)
+                different = copy.deepcopy(overlap_rows[1]); different[0]['name_key'] = '別のカード'
+                assert not same_verified_row(overlap_rows[0], different)
+                ambiguous = RowCounts(12, set(), row_match=same_verified_row)
+                ambiguous.add([overlap_rows[0], overlap_rows[0]])
+                ambiguous.add([overlap_rows[1], overlap_rows[1]])
+                assert not ambiguous.valid
+                checks.append('real_foil_overlap_uses_verified_titles_with_unknown_and_ambiguous_negatives')
 
                 from auto_gakumas_inventory import profile_state, schedule_state
                 joined_profile = {'frame_path': str(args.fixtures / 'profile-rank-number-joined.png')}
@@ -227,7 +276,7 @@ def main():
     ocr_reader.resource.register_custom_action('ReplayPolicyInventory', Replay())
     job = ocr_reader.tasker.post_task('ReplayPolicyInventory', {'ReplayPolicyInventory': {
         'recognition': 'DirectHit', 'action': 'Custom', 'custom_action': 'ReplayPolicyInventory'}}).wait()
-    assert job.succeeded and not errors and len(checks) == 8, errors or checks
+    assert job.succeeded and not errors and len(checks) == 10, errors or checks
     loadout = build_inventory(api, db, documents['inventory'], documents['profile'])
     worker = SimpleNamespace(db=db, loadout=loadout, _frame_reader=SimpleNamespace(ocr=ocr_reader))
     result = battle_snapshot(worker, loadout, documents['battle'])

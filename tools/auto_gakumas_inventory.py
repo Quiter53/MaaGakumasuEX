@@ -36,6 +36,34 @@ def exact_card(db, title):
     return matches[0]
 
 
+def inventory_card(db, record):
+    """Separate an owned upgraded card from its current support enhancement.
+
+    The drawer prints extra '+' characters for a current effect, not another
+    catalog ID. Verify its full effect before retaining the upgraded identity;
+    the hand adapter reads and applies the current cost/effect before search.
+    """
+    title = record['title']
+    if not title.endswith('++'):
+        return exact_card(db, title)
+    row = exact_card(db, title.rstrip('+') + '+')
+    effect = record.get('current_effect')
+    if not effect or effect.get('source') != 'owned_effect':
+        raise ValueError('当前强化卡缺少完整效果：' + title)
+    from auto_gakumas_effective_cards import reconcile_description
+    parsed, _ = reconcile_description(row, joined(owned_effect_lines(effect)))
+    costs = [unicodedata.normalize('NFKC', r['text']).strip() for r in effect['cost']]
+    if len(costs) != 1 or not re.fullmatch(r'-\d{1,2}', costs[0]):
+        raise ValueError('当前强化卡费用未确认：' + title)
+    actions = parsed.get('cost', [])
+    if len(actions) != 1 or len(actions[0].get('actions', [])) != 1:
+        raise ValueError('当前强化卡费用结构未接入：' + title)
+    assignment = actions[0]['actions'][0]
+    if assignment.get('op') != '-=' or assignment.get('rhs', {}).get('type') != 'number':
+        raise ValueError('当前强化卡费用结构未接入：' + title)
+    return row
+
+
 def customization_levels(db, row, record):
     if record.get('source') == 'owned_effect':
         return customization_from_owned_effect(db, row, record)
@@ -63,6 +91,18 @@ def customization_levels(db, row, record):
     return {'levels': levels, 'evidence': record['frame_path']}
 
 
+def owned_effect_lines(record):
+    # Effect icons can be OCR'd as a lone 0 before the first condition. Their
+    # fixed left column and a text label on the same row distinguish them from
+    # a wrapped numeric value, which must remain part of the description.
+    return [r for r in record['lines'] if not (
+        len(compact(r['text'])) <= 1 and r['box'][0] + r['box'][2] <= 285 and r['box'][2] <= 40
+        and any(other['box'][0] > r['box'][0] and other['box'][0]+other['box'][2] > 300
+                and len(compact(other['text'])) > 1
+                and abs(other['box'][1]+other['box'][3]/2-r['box'][1]-r['box'][3]/2) < 12
+                for other in record['lines']))]
+
+
 def customization_from_owned_effect(db, row, record):
     """Match the complete visible effect to one official option combination."""
     from itertools import product
@@ -73,16 +113,7 @@ def customization_from_owned_effect(db, row, record):
     if len(counts) != 1 or not re.fullmatch(r'[1-9]', counts[0]):
         raise ValueError('持有牌专精层数未确认')
     count = int(counts[0])
-    # Effect icons can be OCR'd as a lone 0 before the first condition. Their
-    # fixed left column and a text label on the same row distinguish them from
-    # a wrapped numeric value, which must remain part of the description.
-    body = [r for r in record['lines'] if not (
-        len(compact(r['text'])) == 1 and r['box'][0] <= 215 and r['box'][2] <= 40
-        and any(other['box'][0] > r['box'][0] and other['box'][0]+other['box'][2] > 300
-                and len(compact(other['text'])) > 1
-                and abs(other['box'][1]+other['box'][3]/2-r['box'][1]-r['box'][3]/2) < 12
-                for other in record['lines']))]
-    parsed, _ = reconcile_description(row, joined(body))
+    parsed, _ = reconcile_description(row, joined(owned_effect_lines(record)))
     costs = [unicodedata.normalize('NFKC', r['text']).strip() for r in record['cost']]
     costs = [int(t[1:]) for t in costs if re.fullmatch(r'-\d{1,2}', t)]
     if len(costs) != 1 or len(parsed.get('cost', [])) != 1 or len(parsed['cost'][0].get('actions', [])) != 1:
@@ -212,7 +243,7 @@ def item_inventory(api, pages):
 def build_inventory(api, db, inventory, profile):
     if not inventory.get('complete') or not inventory.get('restored') or not profile.get('complete') or not profile.get('restored'):
         raise ValueError('实机资料读取未完成或未返回原页')
-    rows = [exact_card(db, item['title']) for item in inventory['cards']]
+    rows = [inventory_card(db, item) for item in inventory['cards']]
     idol, stats = profile_state(db, profile['profile'])
     customizations = {}
     for row, record in zip(rows, inventory['cards']):

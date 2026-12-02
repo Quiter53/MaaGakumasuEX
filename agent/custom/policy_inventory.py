@@ -12,6 +12,16 @@ from .removal import selected_card_box_matches
 from .owned_deck import RowCounts, OwnedDeckReader, same_page, drawer_info
 
 
+def same_verified_row(left, right):
+    """Compare full selected-card titles; foil animation changes artwork pixels."""
+    return len(left) == len(right) and bool(left) and all(
+        a.get('name_key') and a['name_key'] == b.get('name_key')
+        and a.get('policy_detail', {}).get('title') == a['name_key']
+        and b.get('policy_detail', {}).get('title') == b['name_key']
+        for a, b in zip(left, right)
+    )
+
+
 def merge_inventory_page(tracker, rows):
     """Defer a bottom row hidden by the layout button until its edges are visible.
 
@@ -88,6 +98,8 @@ class PolicyInventoryReader(OwnedDeckReader):
                         path = self.output / f'owned-{len(self.details):03}.png'
                         Image.fromarray(frame[:, :, :3][:, :, ::-1]).save(path)
                         record = {'title': title, 'box': cell['box'], 'frame_path': str(path)}
+                        if title.endswith('++'):
+                            record['current_effect'] = self.read_owned_effect(frame, path)
                         if self.customized(frame, cell['box']):
                             record['customization'] = self.read_customization(len(self.details), title)
                         self.details.append(record)
@@ -107,6 +119,13 @@ class PolicyInventoryReader(OwnedDeckReader):
         blue, green, red = (patch[:, :, i] for i in range(3))
         return int(((green >= 145) & (green-red >= 45) & (green-blue >= 25) & (red < 115)).sum()) >= 24
 
+    def read_owned_effect(self, frame, path):
+        record = {'frame_path': str(path), 'source': 'owned_effect'}
+        for key, roi in (('lines', [185, 155, 510, 235]), ('cost', [630, 105, 65, 50])):
+            rows = ocr(self.context, frame, roi, ['.*'])
+            record[key] = [{'text': r.text, 'box': list(r.box), 'score': float(r.score)} for r in rows]
+        return record
+
     def read_customization(self, index, title):
         frame = self.capture()
         buttons = ocr(self.context, frame, [20, 265, 170, 115], ['カスタマイズ確認'])
@@ -121,11 +140,9 @@ class PolicyInventoryReader(OwnedDeckReader):
             # customization count even though its editor is disabled.
             path = self.output / f'customization-owned-{index:03}.png'
             Image.fromarray(frame[:, :, :3][:, :, ::-1]).save(path)
-            record = {'frame_path': str(path), 'source': 'owned_effect'}
-            for key, roi in (('lines', [185, 155, 510, 235]), ('count', [91, 210, 35, 35]),
-                             ('cost', [630, 105, 65, 50])):
-                rows = ocr(self.context, frame, roi, ['.*'])
-                record[key] = [{'text': r.text, 'box': list(r.box), 'score': float(r.score)} for r in rows]
+            record = self.read_owned_effect(frame, path)
+            rows = ocr(self.context, frame, [91, 210, 35, 35], ['.*'])
+            record['count'] = [{'text': r.text, 'box': list(r.box), 'score': float(r.score)} for r in rows]
             return record
         self.click(buttons[0].box)
         for _ in range(10):
@@ -165,7 +182,7 @@ class PolicyInventoryReader(OwnedDeckReader):
                 break
         else:
             raise InterruptedError('持有卡未回到顶部')
-        tracker = RowCounts(current[1], {'__complete_deck__'})
+        tracker = RowCounts(current[1], {'__complete_deck__'}, row_match=same_verified_row)
         for _ in range(30):
             image, total, rows = current
             if total != tracker.total:
