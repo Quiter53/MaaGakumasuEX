@@ -100,6 +100,13 @@ def main():
                     assert [len(r) for r in rows] == expected, (name, [len(r) for r in rows])
                     checks.append(name)
                 checks.append('all_panels_reocr')
+                from custom.policy_inventory import same_grid_layout
+                grid_frames = [page_rows(context, pixels(args.fixtures / f'tall-grid-anchor-{i}.png'),
+                                        read_names=False, allow_sections=True) for i in range(6)]
+                assert all([len(row) for row in rows] == [4, 4, 2] for rows in grid_frames)
+                assert all(same_grid_layout(grid_frames[0], rows) for rows in grid_frames[1:])
+                checks.append('tall_model_anchor_keeps_real_four_edge_overlap_row_across_six_frames')
+
                 from auto_gakumas_inventory import inventory_card
                 from custom.policy_inventory import PolicyInventoryReader
                 enhanced_path = args.fixtures / 'owned-support-cost-enhancement.png'
@@ -301,7 +308,7 @@ def main():
     ocr_reader.resource.register_custom_action('ReplayPolicyInventory', Replay())
     job = ocr_reader.tasker.post_task('ReplayPolicyInventory', {'ReplayPolicyInventory': {
         'recognition': 'DirectHit', 'action': 'Custom', 'custom_action': 'ReplayPolicyInventory'}}).wait()
-    assert job.succeeded and not errors and len(checks) == 14, errors or checks
+    assert job.succeeded and not errors and len(checks) == 15, errors or checks
     loadout = build_inventory(api, db, documents['inventory'], documents['profile'])
     worker = SimpleNamespace(db=db, loadout=loadout, _frame_reader=SimpleNamespace(ocr=ocr_reader))
     result = battle_snapshot(worker, loadout, documents['battle'])

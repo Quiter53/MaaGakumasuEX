@@ -85,6 +85,15 @@ def page_rows(context, image, *, read_names=True, allow_sections=False):
             and not any(intersection_over_union(box, b) > 0.45 for b in boxes)
         ):
             boxes.append(box)
+    # The drawer cards are square. A tall detection includes the animated
+    # badge/glow around a card, so its top is not the frame's top. Keep its
+    # centre and width as the edge-search anchor; four actual edges below
+    # still decide whether a slot exists. This also preserves overlap rows
+    # when only one tall card was detected in that row.
+    for box in boxes:
+        if box[3] - box[2] > 8:
+            box[1] += round((box[3] - box[2]) / 2)
+            box[3] = box[2]
     groups = []
     for box in sorted(boxes, key=lambda b: (b[1], b[0])):
         group = next((g for g in groups if abs(np.median([b[1] for b in g]) - box[1]) <= 24), None)
