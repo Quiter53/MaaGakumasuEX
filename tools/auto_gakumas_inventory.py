@@ -66,8 +66,10 @@ def inventory_card(db, record):
     if not effect or effect.get('source') != 'owned_effect':
         raise ValueError('当前强化卡缺少完整效果：' + title)
     from auto_gakumas_effective_cards import reconcile_description
-    parsed, _ = reconcile_description(row, joined(owned_effect_lines(effect)))
-    owned_cost(effect)
+    parsed, edits = reconcile_description(row, joined(owned_effect_lines(effect)))
+    cost = owned_cost(effect)
+    if any(edit['variable'].startswith('cost:') and edit['after'] != cost for edit in edits):
+        raise ValueError('当前强化卡的费用正文与数值栏不一致：' + title)
     actions = parsed.get('cost', [])
     if len(actions) != 1 or len(actions[0].get('actions', [])) != 1:
         raise ValueError('当前强化卡费用结构未接入：' + title)

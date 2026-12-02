@@ -103,11 +103,27 @@ def test_observed_support_bonus_preserves_conditional_bonus_and_cost():
     assert original == before
 
 
-@pytest.mark.parametrize('before,after', [('消費3', '消費2'), ('10以上', '9以上'), ('好印象', '集中')])
-def test_changed_conditions_costs_or_effects_are_not_guessed(before, after):
+@pytest.mark.parametrize('before,after', [('10以上', '9以上'), ('好印象', '集中')])
+def test_changed_conditions_or_effects_are_not_guessed(before, after):
     original = row()
     with pytest.raises(EffectiveCardError):
         reconcile_description(original, original['description'].replace(before, after))
+
+
+def test_observed_cost_changes_only_its_unique_resource_assignment():
+    original = row()
+    parsed, edits = reconcile_description(original, original['description'].replace('消費3', '消費2'))
+    assert parsed['cost'][0]['actions'][0] == assign('motivation', 2, '-=')
+    assert edits == [{'variable': 'cost:motivation', 'before': 3, 'after': 2}]
+    assert parsed['actions'] == json.loads(original['parsed_effects_json'])['actions']
+    for cost in ([{'actions': [assign('stamina', 3, '-=')]}],
+                 [{'actions': [assign('motivation', 3, '-='), assign('stamina', 3, '-=')]}],
+                 [{'conditions': ['stamina > 10'], 'actions': [assign('motivation', 3, '-=')]}]):
+        modified = json.loads(original['parsed_effects_json'])
+        modified['cost'] = cost
+        with pytest.raises(EffectiveCardError):
+            reconcile_description(dict(original, parsed_effects_json=json.dumps(modified)),
+                                  original['description'].replace('消費3', '消費2'))
 
 
 def test_duplicate_ast_destinations_are_rejected():

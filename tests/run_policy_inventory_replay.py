@@ -196,6 +196,27 @@ def main():
                 assert enhanced['title'] == '冒険心++', enhanced
                 assert inventory_card(db, enhanced)['id'] == exact_card(db, '冒険心+')['id']
                 assert enhanced['current_effect']['cost'][0]['text'] == '-1'
+                discount_path = args.fixtures / 'owned-support-stamina-discount.png'
+                discount_pixels = pixels(discount_path)
+                discount = {'title': ''.join(r.text for r in ocr(context, discount_pixels, [180, 105, 440, 55], ['.*'])),
+                            'current_effect': reader.read_owned_effect(discount_pixels, discount_path)}
+                assert discount['title'] == '止められない想い++'
+                discount_row = inventory_card(db, discount)
+                assert discount_row['id'] == exact_card(db, '止められない想い+')['id']
+                from auto_gakumas_inventory import joined, owned_effect_lines
+                from auto_gakumas_effective_cards import reconcile_description
+                parsed, edits = reconcile_description(discount_row, joined(owned_effect_lines(discount['current_effect'])))
+                assert edits == [{'variable': 'cost:stamina', 'before': 4, 'after': 3}]
+                assert parsed['cost'][0]['actions'][0]['rhs']['value'] == 3
+                wrong_badge = copy.deepcopy(discount)
+                wrong_badge['current_effect']['cost'][0]['text'] = '-4'
+                try:
+                    inventory_card(db, wrong_badge)
+                except ValueError:
+                    pass
+                else:
+                    raise AssertionError('Contradictory observed cost accepted')
+                checks.append('support_discount_preserves_owned_identity_and_requires_matching_expense_badge')
                 icon_path = args.fixtures / 'owned-support-effect-icons.png'
                 icons = reader.read_owned_effect(pixels(icon_path), icon_path)
                 assert inventory_card(db, dict(enhanced, current_effect=icons))['id'] == inventory_card(db, enhanced)['id']
@@ -388,7 +409,7 @@ def main():
     ocr_reader.resource.register_custom_action('ReplayPolicyInventory', Replay())
     job = ocr_reader.tasker.post_task('ReplayPolicyInventory', {'ReplayPolicyInventory': {
         'recognition': 'DirectHit', 'action': 'Custom', 'custom_action': 'ReplayPolicyInventory'}}).wait()
-    assert job.succeeded and not errors and len(checks) == 19, errors or checks
+    assert job.succeeded and not errors and len(checks) == 20, errors or checks
     loadout = build_inventory(api, db, documents['inventory'], documents['profile'])
     worker = SimpleNamespace(db=db, loadout=loadout, _frame_reader=SimpleNamespace(ocr=ocr_reader))
     result = battle_snapshot(worker, loadout, documents['battle'])

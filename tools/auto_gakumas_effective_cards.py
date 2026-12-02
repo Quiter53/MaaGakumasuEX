@@ -165,9 +165,10 @@ def _timed_impression_ratios(value, ratio, turns):
 
 
 def reconcile_description(row, observed, *, allow_leading_addition=True):
-    """Return an AST copy whose changed additive constants are all observed.
+    """Return an AST copy whose changed numeric effects/costs are observed.
 
-    Changed conditions and duplicate destinations are rejected. A score ratio
+    Changed conditions and duplicate destinations are rejected. A base cost
+    must identify one unconditional subtraction of the same resource. A score ratio
     can change only at its uniquely matched source-stat multiplication.
     A leading unconditional additive effect is read explicitly from the text;
     no effect is inferred from a '+' suffix.
@@ -214,6 +215,18 @@ def reconcile_description(row, observed, *, allow_leading_addition=True):
         if before == after:
             continue
         prefix = expected[:token.start()]
+        cost_resource = re.fullmatch(r'(体力|元気|やる気|好印象|集中|好調)消費', prefix)
+        if cost_resource:
+            lhs = {'体力': 'stamina', **_ADDITIONS}[cost_resource[1]]
+            costs = parsed.get('cost', [])
+            if (len(costs) != 1 or costs[0].get('conditions')
+                    or len(costs[0].get('actions', [])) != 1):
+                raise EffectiveCardError('Observed cost has no unique unconditional AST destination')
+            action = costs[0]['actions'][0]
+            if action != {'type': 'assignment', 'lhs': lhs, 'op': '-=', 'rhs': {'type': 'number', 'value': before}}:
+                raise EffectiveCardError('Observed cost does not match the catalog resource')
+            edits.append((action['rhs'], before, after, 'cost:' + lhs))
+            continue
         duration = re.match(r'%(\d+)ターン', expected[token.end():])
         if prefix.endswith('好印象強化+') and duration:
             destinations = _timed_impression_ratios(parsed.get('actions', []), before / 100, int(duration[1]))
@@ -274,6 +287,8 @@ def resolve_detail_frame(db, owned_ids, ocr, pixels, *, card_box=None):
             if integer_line(footer, 99) == 0:
                 text = '-0'
         effect['observed_cost'] = expense_magnitude(text)
+        if any(edit['variable'].startswith('cost:') and edit['after'] != effect['observed_cost'] for edit in effect['edits']):
+            raise EffectiveCardError('Selected cost text disagrees with its expense badge')
     return row, effect
 
 
