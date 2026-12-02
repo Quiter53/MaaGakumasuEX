@@ -58,8 +58,14 @@ def effect_text_lines(lines, *, box_key='bbox'):
         # Punctuation marks a wrapped phrase such as 時、, not a glyph icon.
         raw = unicodedata.normalize('NFKC', line['text']).strip()
         icon_text = len(raw) <= 1 or bool(re.fullmatch(r'\+\d', raw))
+        numeric_icon = bool(re.fullmatch(r'\+?\d', raw))
+        # Single-character grammatical continuations can wrap onto the next
+        # effect row. They are words even without their original punctuation.
+        if raw in ('時', '後', '前', '間', '中', '動', 'に', 'で', 'を', 'が', 'は', 'と', 'の'):
+            icon_text = False
         if icon_text and any(
-            compact(other['text']).startswith(labels)
+            len(compact(other['text'])) > 1
+            and (not numeric_icon or compact(other['text']).startswith(labels))
             and bounds(other)[0] > (x+right)/2
             and abs((bounds(other)[1]+bounds(other)[3]-y-bottom)/2) <= 12
             for other in lines

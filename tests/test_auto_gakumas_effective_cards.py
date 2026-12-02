@@ -143,6 +143,8 @@ def test_wrapped_trigger_with_punctuation_is_not_an_icon():
         ('やる気+1', [111, 434, 223, 466]),
     ]]
     assert detail_body(lines) == '以降メンタルスキルカード使用時やる気+1'
+    lines[3]['text'] = '時'
+    assert detail_body(lines) == '以降メンタルスキルカード使用時やる気+1'
 def test_leading_support_effect_is_added_before_original_actions():
     original = {'description': 'やる気消費1\n好印象+5\n好印象強化+10%',
                 'parsed_effects_json': json.dumps({'actions': [{'actions': [

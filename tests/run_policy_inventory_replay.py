@@ -312,6 +312,11 @@ def main():
     resolved, overlay = resolve_detail_frame(db, [dream['id']], ocr_reader, dream_pixels)
     assert resolved['id'] == dream['id'] and overlay is None
     checks.append('real_extra_use_icon_does_not_duplicate_effect_number')
+    whimsical = exact_card(db, '気まぐれハート+')
+    whimsical_pixels = np.asarray(Image.open(args.fixtures / 'whimsical-generation-icon.png').convert('RGB'))
+    resolved, overlay = resolve_detail_frame(db, [whimsical['id']], ocr_reader, whimsical_pixels)
+    assert resolved['id'] == whimsical['id'] and overlay is None
+    checks.append('real_generation_effect_retained_without_ocr_star_glyph')
     detail_pixels = np.array(Image.open(args.fixtures / 'custom106-current-effect.png').convert('RGB'))
     row, effect = resolve_detail_frame(db, result['deck_ids'], ocr_reader, detail_pixels, card_box=[50, 884, 187, 249])
     assert row['id'] == 778 and effect['observed_cost'] == 5
