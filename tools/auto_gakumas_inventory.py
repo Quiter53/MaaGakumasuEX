@@ -43,10 +43,12 @@ def owned_cost(record):
     identifies the spent resource and direction; this field supplies its
     numeric magnitude, never a signed effect or a guessed catalog value.
     """
-    texts = [unicodedata.normalize('NFKC', r['text']).strip() for r in record['cost']]
-    if len(texts) != 1 or not re.fullmatch(r'-?\d{1,2}', texts[0]):
+    from auto_gakumas_effective_cards import expense_magnitude
+
+    texts = [r['text'] for r in record['cost']]
+    if len(texts) != 1:
         raise ValueError('持有牌费用数值未确认')
-    return int(texts[0].lstrip('-'))
+    return expense_magnitude(texts[0])
 
 
 def inventory_card(db, record):

@@ -391,6 +391,10 @@ def main():
     row, effect = resolve_detail_frame(db, [742], ocr_reader, frame, card_box=[387, 885, 191, 248])
     assert row['id'] == 742 and effect is None
     checks.append('square_latin_icon_does_not_change_cost_or_conditions')
+    frame = np.asarray(Image.open(args.fixtures / 'selected-expense-no-minus.png').convert('RGB'))
+    row, effect = resolve_detail_frame(db, [742], ocr_reader, frame, card_box=[264, 884, 188, 249])
+    assert row['id'] == 742 and effect['observed_cost'] == 2
+    checks.append('selected_expense_magnitude_with_missing_minus_and_full_effect')
     args.output.write_text(json.dumps({'passed': True, 'live_inputs': 0, 'checks': checks, 'loadout': result},
                                       ensure_ascii=False, indent=2), 'utf-8')
     print('Real Maa inventory and mixed base/upgraded/++ hand replay passed; inputs=0')

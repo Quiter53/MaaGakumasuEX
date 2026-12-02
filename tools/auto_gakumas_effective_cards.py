@@ -17,6 +17,14 @@ class EffectiveCardError(ValueError):
     pass
 
 
+def expense_magnitude(text):
+    """Read a fixed expense badge; the effect AST supplies resource/direction."""
+    text = unicodedata.normalize('NFKC', text).strip()
+    if not re.fullmatch(r'-?\d{1,2}', text):
+        raise EffectiveCardError('Card expense magnitude is unreadable')
+    return int(text.lstrip('-'))
+
+
 def compact(text):
     text = unicodedata.normalize('NFKC', text)
     return ''.join(c for c in text if c.isalnum() or c in '+-%')
@@ -265,9 +273,7 @@ def resolve_detail_frame(db, owned_ids, ocr, pixels, *, card_box=None):
             from auto_gakumas_hud import integer_line
             if integer_line(footer, 99) == 0:
                 text = '-0'
-        if not re.fullmatch(r'-\d{1,2}', text):
-            raise EffectiveCardError('Selected temporary effect cost is unreadable')
-        effect['observed_cost'] = int(text[1:])
+        effect['observed_cost'] = expense_magnitude(text)
     return row, effect
 
 
