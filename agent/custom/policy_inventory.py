@@ -9,6 +9,7 @@ from PIL import Image
 
 from .shop import ocr
 from .removal import selected_card_box_matches
+from .deck_scan import deck_scrollbar_position
 from .owned_deck import RowCounts, OwnedDeckReader, same_page, drawer_info
 
 
@@ -33,6 +34,15 @@ def same_grid_layout(left, right):
         len(a) == len(b) and all(max(abs(x-y) for x, y in zip(c['box'], d['box'])) <= 6
                                for c, d in zip(a, b))
         for a, b in zip(left, right)))
+
+
+def inventory_at_top(image, total, rows):
+    # Small decks fit without a scrollbar. Larger decks use the observed
+    # drawer thumb, not animated artwork or a toggle-covered bottom row.
+    if rows and sum(len(row) for row in rows) == total:
+        return True
+    thumb = deck_scrollbar_position(image, top=395, bottom=1005, stripe=(699, 711))
+    return thumb is not None and thumb[0] == 405
 
 
 def merge_inventory_page(tracker, rows):
@@ -193,7 +203,7 @@ class PolicyInventoryReader(OwnedDeckReader):
             following = self.stable()
             if following is None:
                 raise InterruptedError('持有卡回顶未确认')
-            stationary = stationary + 1 if same_page(current[2], following[2]) else 0
+            stationary = stationary + 1 if inventory_at_top(*following) else 0
             current = following
             if stationary >= 2:
                 break

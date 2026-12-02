@@ -105,6 +105,28 @@ def main():
                 for name in ('home-negative.png', 'preparation-day6-action.png', 'notebook-closing.png'):
                     assert read_hif_selected_card_reward(context, pixels(args.fixtures / name)) is None, name
                 checks.append('selected_supply_card_reenters_shared_reward_strategy_with_real_ocr')
+                from custom.policy_inventory import PolicyInventoryReader, inventory_at_top
+                top_pages = []
+                for index in range(5):
+                    frame = pixels(args.fixtures / f'inventory-top-animated-{index}.png')
+                    rows = page_rows(context, frame, read_names=False, allow_sections=True)
+                    assert inventory_at_top(frame, 22, rows) is (index < 4), index
+                    top_pages.append((frame, 22, rows))
+                for name in ('grid-first-row.png', 'tall-grid-anchor-0.png'):
+                    frame = pixels(args.fixtures / name)
+                    rows = page_rows(context, frame, read_names=False, allow_sections=True)
+                    assert not inventory_at_top(frame, 22, rows), name
+                reader = PolicyInventoryReader(context, args.output.parent / 'top-replay')
+                with patch.object(reader, 'scroll') as scroll, patch.object(reader, 'stable', side_effect=top_pages[1:3]), \
+                        patch.object(reader, 'resolve_unknowns', side_effect=StopIteration('read-after-confirmed-top')):
+                    try:
+                        reader.count_cards(top_pages[0], set())
+                    except StopIteration as error:
+                        assert str(error) == 'read-after-confirmed-top'
+                    else:
+                        raise AssertionError('Top confirmation did not reach the card reader')
+                assert scroll.call_count == 2
+                checks.append('animated_and_occluded_rows_use_observed_scrollbar_to_reach_top')
                 from custom.hif import is_hif_change_source
                 from custom.removal import read_selected_card
                 from custom.policy_exchange import title_key, source_title
@@ -366,7 +388,7 @@ def main():
     ocr_reader.resource.register_custom_action('ReplayPolicyInventory', Replay())
     job = ocr_reader.tasker.post_task('ReplayPolicyInventory', {'ReplayPolicyInventory': {
         'recognition': 'DirectHit', 'action': 'Custom', 'custom_action': 'ReplayPolicyInventory'}}).wait()
-    assert job.succeeded and not errors and len(checks) == 18, errors or checks
+    assert job.succeeded and not errors and len(checks) == 19, errors or checks
     loadout = build_inventory(api, db, documents['inventory'], documents['profile'])
     worker = SimpleNamespace(db=db, loadout=loadout, _frame_reader=SimpleNamespace(ocr=ocr_reader))
     result = battle_snapshot(worker, loadout, documents['battle'])
