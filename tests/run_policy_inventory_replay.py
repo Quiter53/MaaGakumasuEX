@@ -464,6 +464,9 @@ def main():
     soul_pixels = np.asarray(Image.open(args.fixtures / 'idol-soul-extra-use-order.png').convert('RGB'))
     resolved, overlay = resolve_detail_frame(db, [soul['id']], ocr_reader, soul_pixels, card_box=[49, 884, 187, 249])
     assert resolved['id'] == soul['id'] and overlay is None
+    soul_pixels = np.asarray(Image.open(args.fixtures / 'idol-soul-kana-script.png').convert('RGB'))
+    resolved, overlay = resolve_detail_frame(db, [soul['id']], ocr_reader, soul_pixels, card_box=[49, 884, 187, 249])
+    assert resolved['id'] == soul['id'] and overlay is None
     star = exact_card(db, '星屑センセーション+')
     star_pixels = np.asarray(Image.open(args.fixtures / 'stardust-increase-variant.png').convert('RGB'))
     resolved, overlay = resolve_detail_frame(db, [star['id']], ocr_reader, star_pixels)

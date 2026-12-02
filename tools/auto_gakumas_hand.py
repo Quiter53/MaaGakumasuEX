@@ -14,7 +14,7 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'agent'))
-from card_name_text import title_key, canonical_card_title
+from card_name_text import kana_key, title_key, canonical_card_title
 
 
 class HandReadError(ValueError):

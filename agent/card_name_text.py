@@ -3,9 +3,12 @@ import unicodedata
 from difflib import SequenceMatcher
 
 
+def kana_key(text):
+    return ''.join(chr(ord(c) + 0x60) if '\u3041' <= c <= '\u3096' else c for c in text)
+
+
 def title_key(text):
-    text = unicodedata.normalize('NFKC', text).casefold()
-    text = ''.join(chr(ord(c) + 0x60) if '\u3041' <= c <= '\u3096' else c for c in text)
+    text = kana_key(unicodedata.normalize('NFKC', text).casefold())
     # A heart distinguishes e.g. 微熱ノスタルジー from 微熱ノスタルジー♡.
     return ''.join(c for c in text if c.isalnum() or c in '+♡♥')
 

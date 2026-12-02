@@ -199,6 +199,7 @@ def reconcile_description(row, observed, *, allow_leading_addition=True):
     A leading unconditional additive effect is read explicitly from the text;
     no effect is inferred from a '+' suffix.
     """
+    from auto_gakumas_hand import kana_key
     expected = row['description']
     ordered_expected = independent_card_use_last(row, expected)
     ordered_observed = independent_card_use_last(row, observed)
@@ -208,10 +209,10 @@ def reconcile_description(row, observed, *, allow_leading_addition=True):
     numbers = list(re.finditer(r'\d+', expected))
     pieces, cursor = [], 0
     for match in numbers:
-        pieces.extend((re.escape(expected[cursor:match.start()]), r'(\d+)'))
+        pieces.extend((re.escape(kana_key(expected[cursor:match.start()])), r'(\d+)'))
         cursor = match.end()
-    pieces.append(re.escape(expected[cursor:]))
-    match = re.fullmatch(''.join(pieces), description_text(observed))
+    pieces.append(re.escape(kana_key(expected[cursor:])))
+    match = re.fullmatch(''.join(pieces), kana_key(description_text(observed)))
     if match is None:
         if allow_leading_addition:
             # Support enhancement may prepend a simple effect (e.g. 元気+1),

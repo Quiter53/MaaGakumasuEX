@@ -152,6 +152,7 @@ def test_independent_extra_use_bullet_can_move_but_effect_dependencies_cannot():
     observed = '元気+6\nスキルカード使用数追加+1\n次のターン、手札をすべて試験・ステージ中強化'
     parsed, edits = reconcile_description(original, observed)
     assert parsed == json.loads(original['parsed_effects_json']) and not edits
+    assert reconcile_description(original, observed.replace('すべて', 'すベて')) == (parsed, [])
     grouped = json.loads(original['parsed_effects_json'])
     grouped['actions'][0]['actions'].insert(0, {'type': 'assignment', 'lhs': 'genki', 'op': '+=',
                                               'rhs': {'type': 'number', 'value': 6}})
