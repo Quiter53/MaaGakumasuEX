@@ -208,6 +208,10 @@ def main():
                 parsed, edits = reconcile_description(discount_row, joined(owned_effect_lines(discount['current_effect'])))
                 assert edits == [{'variable': 'cost:stamina', 'before': 4, 'after': 3}]
                 assert parsed['cost'][0]['actions'][0]['rhs']['value'] == 3
+                heart_path = args.fixtures / 'owned-support-stamina-heart-icon.png'
+                heart_effect = reader.read_owned_effect(pixels(heart_path), heart_path)
+                assert any(r['text'] == 'C' for r in heart_effect['lines'])
+                assert inventory_card(db, dict(discount, current_effect=heart_effect))['id'] == discount_row['id']
                 wrong_badge = copy.deepcopy(discount)
                 wrong_badge['current_effect']['cost'][0]['text'] = '-4'
                 try:

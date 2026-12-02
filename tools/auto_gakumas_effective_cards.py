@@ -54,7 +54,7 @@ def effect_text_lines(lines, *, box_key='bbox'):
     A stat icon may be read as a short glyph or '+1'. Its center precedes the
     label; numeric values after labels and numbers on wrapped rows are text.
     """
-    labels = ('好印象', 'やる気', '元気', '好調', '集中', 'スキルカード')
+    labels = ('体力', '好印象', 'やる気', '元気', '好調', '集中', 'スキルカード')
 
     def bounds(line):
         x, y, a, b = line[box_key]

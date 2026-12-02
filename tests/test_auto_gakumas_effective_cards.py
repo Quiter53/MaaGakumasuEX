@@ -46,6 +46,9 @@ def test_owned_effect_icon_grouping_preserves_duration_and_wrapped_numbers():
     cost_icon = line('SS', 28, 251, 37)
     cost_label = line('やる気消費2', 55, 251, 152)
     assert owned_effect_lines({'lines': [cost_icon, cost_label]}) == [cost_label]
+    heart_icon = line('C', 203, 170, 20)
+    stamina_label = line('体力消費3', 240, 162, 112)
+    assert owned_effect_lines({'lines': [heart_icon, stamina_label]}) == [stamina_label]
     prose = line('SS', 28, 251, 37)
     ordinary = line('以上の場合', 80, 251, 150)
     assert owned_effect_lines({'lines': [prose, ordinary]}) == [prose, ordinary]
