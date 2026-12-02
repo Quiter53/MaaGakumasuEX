@@ -190,9 +190,11 @@ def profile_state(db, profile):
 def schedule_state(record):
     lines = record['lines']
     stats = {}
-    for key, left, right in (('vocal', 130, 285), ('dance', 300, 455), ('visual', 480, 625)):
+    # Each numeric field starts after its coloured attribute icon. Testing a
+    # line's centre included icon OCR (e.g. the visual icon read as "93").
+    for key, left, right in (('vocal', 140, 285), ('dance', 320, 455), ('visual', 500, 625)):
         values = [re.search(r'(\d+)$', compact(r['text'])) for r in lines
-                  if left <= r['box'][0]+r['box'][2]/2 <= right
+                  if left <= r['box'][0] and r['box'][0]+r['box'][2] <= right
                   and 270 <= r['box'][1]+r['box'][3]/2 <= 310 and '%' not in r['text']]
         values = [int(match[1]) for match in values if match]
         if len(values) != 1 or not 1 <= values[0] <= 3200:

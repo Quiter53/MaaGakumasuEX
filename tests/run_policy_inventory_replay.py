@@ -382,6 +382,18 @@ def main():
                 final_day = {'frame_path': str(args.fixtures / 'preparation-day1-large-glyph.png')}
                 final_day['lines'] = read(final_day, [20, 20, 680, 310])
                 assert schedule_state(final_day) == ({'vocal': 3200, 'dance': 1229, 'visual': 1303}, 6)
+                icon_stat = {'frame_path': str(args.fixtures / 'schedule-visual-icon-digits.png')}
+                icon_stat['lines'] = read(icon_stat, [20, 20, 680, 310])
+                assert any(r['text'] == '93' and r['box'][0] < 500 for r in icon_stat['lines'])
+                assert schedule_state(icon_stat) == ({'vocal': 3200, 'dance': 1193, 'visual': 1377}, 9)
+                missing_stat = copy.deepcopy(icon_stat)
+                missing_stat['lines'] = [r for r in missing_stat['lines'] if r['text'] != '1377']
+                try:
+                    schedule_state(missing_stat)
+                except ValueError:
+                    pass
+                else:
+                    raise AssertionError('Attribute icon was accepted as a missing numeric stat')
                 from custom.produce.policy_preparation import preparation_day
                 assert preparation_day(context, pixels(args.fixtures / 'preparation-day6-action.png')) == 6
                 assert preparation_day(context, pixels(args.fixtures / 'preparation-day6-separator.png')) is None
