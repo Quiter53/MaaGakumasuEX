@@ -144,6 +144,38 @@ def test_duplicate_ast_destinations_are_rejected():
         reconcile_description(original, original['description'].replace('好印象+5', '好印象+6'))
 
 
+def test_independent_extra_use_bullet_can_move_but_effect_dependencies_cannot():
+    original = {'description': '元気+6\n次のターン、手札をすべてレッスン中強化\nスキルカード使用数追加+1',
+                'parsed_effects_json': json.dumps({'actions': [
+                    {'actions': [{'type': 'assignment', 'lhs': 'cardUsesRemaining', 'op': '+=',
+                                  'rhs': {'type': 'number', 'value': 1}}]}]})}
+    observed = '元気+6\nスキルカード使用数追加+1\n次のターン、手札をすべて試験・ステージ中強化'
+    parsed, edits = reconcile_description(original, observed)
+    assert parsed == json.loads(original['parsed_effects_json']) and not edits
+    grouped = json.loads(original['parsed_effects_json'])
+    grouped['actions'][0]['actions'].insert(0, {'type': 'assignment', 'lhs': 'genki', 'op': '+=',
+                                              'rhs': {'type': 'number', 'value': 6}})
+    assert reconcile_description(dict(original, parsed_effects_json=json.dumps(grouped)), observed) == (grouped, [])
+    # Legacy callers with flattened OCR cannot prove a standalone reordered
+    # bullet, but their unchanged description must continue to match.
+    reordered_catalog = dict(original, description=observed)
+    assert reconcile_description(reordered_catalog, observed.replace('\n', ''))[1] == []
+    parsed, edits = reconcile_description(original, '元気+1\n' + observed)
+    assert edits == [{'variable': 'genki', 'before': 0, 'after': 1, 'kind': 'added'}]
+    for changed in ('元気+6\n次のターン、\nスキルカード使用数追加+1\n手札をすべてレッスン中強化',
+                    observed.replace('次のターン', '以降のターン')):
+        with pytest.raises(EffectiveCardError):
+            reconcile_description(original, changed)
+    for metadata in ({'conditions': ['x']}, {'phase': 'turnStart'}, {'ttl': 1}):
+        ast = json.loads(original['parsed_effects_json'])
+        ast['actions'][0].update(metadata)
+        with pytest.raises(EffectiveCardError):
+            reconcile_description(dict(original, parsed_effects_json=json.dumps(ast)), observed)
+    dependent = dict(original, description='元気+6\n元気の100%分パラメータ上昇\nスキルカード使用数追加+1')
+    with pytest.raises(EffectiveCardError):
+        reconcile_description(dependent, '元気の100%分パラメータ上昇\n元気+6\nスキルカード使用数追加+1')
+
+
 def test_timed_impression_bonus_and_implicit_100_percent_trigger():
     original = {'description': '好印象が10以上の場合、使用可\n好印象強化+200%（4ターン）\n'
                 '以降の4ターンの間、直接効果で好印象が増加後、好印象の100%分パラメータ上昇',

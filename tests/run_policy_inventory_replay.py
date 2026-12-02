@@ -460,6 +460,10 @@ def main():
     pastel_pixels = np.asarray(Image.open(args.fixtures / 'pastel-motivation-icon-alphanumeric.png').convert('RGB'))
     resolved, overlay = resolve_detail_frame(db, [pastel['id']], ocr_reader, pastel_pixels, card_box=[49, 885, 188, 249])
     assert resolved['id'] == pastel['id'] and overlay is None
+    soul = exact_card(db, 'アイドル魂+')
+    soul_pixels = np.asarray(Image.open(args.fixtures / 'idol-soul-extra-use-order.png').convert('RGB'))
+    resolved, overlay = resolve_detail_frame(db, [soul['id']], ocr_reader, soul_pixels, card_box=[49, 884, 187, 249])
+    assert resolved['id'] == soul['id'] and overlay is None
     star = exact_card(db, '星屑センセーション+')
     star_pixels = np.asarray(Image.open(args.fixtures / 'stardust-increase-variant.png').convert('RGB'))
     resolved, overlay = resolve_detail_frame(db, [star['id']], ocr_reader, star_pixels)

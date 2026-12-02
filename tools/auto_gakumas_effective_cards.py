@@ -88,7 +88,7 @@ def effect_text_lines(lines, *, box_key='bbox'):
     return result
 
 
-def detail_body(lines):
+def detail_body(lines, *, preserve_lines=False):
     """Read the ordered effect rows beneath the selected card's type label."""
     labels = [line for line in lines if compact(line['text']).casefold() in ('mental', 'active', 'trouble')]
     if len(labels) != 1:
@@ -105,7 +105,32 @@ def detail_body(lines):
             groups[-1][1].append((x, text))
         else:
             groups.append((center, [(x, text)]))
-    return ''.join(text for _, row in groups for _, text in sorted(row))
+    return ('\n' if preserve_lines else '').join(''.join(text for _, text in sorted(row)) for _, row in groups)
+
+
+def independent_card_use_last(row, text):
+    """Canonicalize the displayed position of one unconditional extra use.
+
+    The game can render this bullet before delayed effects while the catalog
+    places it last. Other effects keep their order, including dependent gains.
+    """
+    parsed = json.loads(row['parsed_effects_json'])
+    if json.dumps(parsed).count('"cardUsesRemaining"') != 1:
+        return None
+    actions = [action for block in parsed.get('actions', []) if set(block) == {'actions'}
+               for action in block['actions']]
+    if not any(action.get('lhs') == 'cardUsesRemaining' and action.get('op') == '+='
+               and action.get('rhs', {}).get('type') == 'number' for action in actions):
+        return None
+    lines = text.splitlines()
+    matches = [i for i, line in enumerate(lines) if re.fullmatch(r'スキルカード使用数追加\+\d+', compact(line))]
+    if len(matches) != 1:
+        return None
+    index = matches[0]
+    # A wrapped condition followed by an effect is not a standalone bullet.
+    if index and re.search(r'(場合|とき|時|ターン|後|間)$', compact(lines[index-1])):
+        return None
+    return '\n'.join([*lines[:index], *lines[index+1:], lines[index]])
 
 
 _ADDITIONS = {
@@ -174,7 +199,12 @@ def reconcile_description(row, observed, *, allow_leading_addition=True):
     A leading unconditional additive effect is read explicitly from the text;
     no effect is inferred from a '+' suffix.
     """
-    expected = description_text(row['description'])
+    expected = row['description']
+    ordered_expected = independent_card_use_last(row, expected)
+    ordered_observed = independent_card_use_last(row, observed)
+    if ordered_expected is not None and ordered_observed is not None:
+        expected, observed = ordered_expected, ordered_observed
+    expected = description_text(expected)
     numbers = list(re.finditer(r'\d+', expected))
     pieces, cursor = [], 0
     for match in numbers:
@@ -201,7 +231,7 @@ def reconcile_description(row, observed, *, allow_leading_addition=True):
                         continue
                     reduced = prefix + text[len(prefix) + extra.end():]
                     try:
-                        parsed, edits = reconcile_description(row, reduced, allow_leading_addition=False)
+                        parsed, edits = reconcile_description(dict(row, description=expected), reduced, allow_leading_addition=False)
                     except EffectiveCardError:
                         continue
                     value = int(extra[1])
@@ -346,7 +376,7 @@ def resolve_detail(db, owned_ids, lines):
         raise EffectiveCardError('Selected title does not uniquely identify an owned variant')
     original, title = matches[0]
     exact_title = title_key(title) == title_key(original['name'])
-    body = detail_body(lines)
+    body = detail_body(lines, preserve_lines=True)
     templates = [original]
     if not exact_title and original.get('upgraded_id'):
         templates.append(db.get_card_by_id(original['upgraded_id']))
