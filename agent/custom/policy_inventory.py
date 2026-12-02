@@ -22,6 +22,19 @@ def same_verified_row(left, right):
     )
 
 
+def same_grid_layout(left, right):
+    """Confirm scrolling has settled independently of animated card artwork."""
+    # The fixed layout toggle can intermittently hide a bottom card edge.
+    # Use unobscured rows as position anchors; inventory merging revisits the
+    # covered row after scrolling it into view.
+    left = [r for r in (left or []) if max(c['box'][1]+c['box'][3] for c in r) <= 935]
+    right = [r for r in (right or []) if max(c['box'][1]+c['box'][3] for c in r) <= 935]
+    return bool(left and right and len(left) == len(right) and all(
+        len(a) == len(b) and all(max(abs(x-y) for x, y in zip(c['box'], d['box'])) <= 6
+                               for c, d in zip(a, b))
+        for a, b in zip(left, right)))
+
+
 def merge_inventory_page(tracker, rows):
     """Defer a bottom row hidden by the layout button until its edges are visible.
 
@@ -48,6 +61,10 @@ def merge_inventory_page(tracker, rows):
 
 
 class PolicyInventoryReader(OwnedDeckReader):
+    # Every slot is subsequently selected and its full title confirmed twice.
+    # This stage verifies click geometry, not card identity.
+    stable_page = staticmethod(same_grid_layout)
+
     def __init__(self, context, output, *, prior_cards=()):
         super().__init__(context)
         self.output = Path(output)

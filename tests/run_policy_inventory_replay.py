@@ -192,7 +192,14 @@ def main():
                 assert min(c['box'][1] for c in kept[-1])-418 == 264
                 checks.append('real_toggle_occlusion_defers_partial_row_and_keeps_full_overlap')
                 from custom.owned_deck import same_row
-                from custom.policy_inventory import same_verified_row
+                from custom.policy_inventory import same_grid_layout, same_verified_row
+                settled = [page_rows(context, pixels(args.fixtures / f'foil-row-before-{i}.png'),
+                                     read_names=False, allow_sections=True) for i in (0, 3)]
+                moved = page_rows(context, pixels(args.fixtures / 'foil-row-after-0.png'),
+                                  read_names=False, allow_sections=True)
+                assert same_grid_layout(*settled), [[c['box'] for r in rows for c in r] for rows in settled]
+                assert not same_grid_layout(settled[0], moved)
+                assert not same_grid_layout([], [])
                 overlap_rows = []
                 for phase, row_index in [('before', 1), ('after', 0)]:
                     grid = pixels(args.fixtures / f'foil-overlap-{phase}.png')

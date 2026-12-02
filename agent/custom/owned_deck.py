@@ -270,6 +270,8 @@ class RowCounts:
 
 
 class OwnedDeckReader:
+    stable_page = staticmethod(same_page)
+
     def __init__(self, context):
         self.context = context
         self.deadline = time.monotonic() + 75
@@ -310,7 +312,7 @@ class OwnedDeckReader:
             if total is None:
                 return None
             rows = page_rows(self.context, image, read_names=False, allow_sections=getattr(self, 'allow_sections', False))
-            if same_page(previous, rows):
+            if self.stable_page(previous, rows):
                 self._scroll_rows = rows
                 return image, total, rows
             previous = rows
