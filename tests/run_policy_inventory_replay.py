@@ -368,9 +368,32 @@ def main():
     finally:
         policy.close()
         cache.cleanup()
+    from auto_gakumas_hand import read_hand
+    from auto_gakumas_effective_cards import bind_hand_copies, resolve_detail_frame
+    boxes = [[52, 885, 182, 247], [265, 884, 189, 249], [481, 884, 190, 249]]
+    owned_ids = [136, 136, 137, 23]
+    detail_frames = [np.asarray(Image.open(args.fixtures / f'mixed-upgrade-detail-{i}.png').convert('RGB')) for i in range(3)]
+    selected_rows, effects = {}, {}
+    for i, (frame, box) in enumerate(zip(detail_frames, boxes)):
+        row, effect = resolve_detail_frame(db, owned_ids, ocr_reader, frame, card_box=box)
+        selected_rows[i] = row
+        if effect is not None:
+            effects[i] = effect
+    read_detail = lambda i, ids: resolve_detail_frame(db, ids, ocr_reader, detail_frames[i], card_box=boxes[i])
+    bound, overlays = bind_hand_copies(db, owned_ids, selected_rows, effects, read_detail)
+    assert [row['id'] for row in bound.values()] == [23, 137, 136]
+    assert overlays[1]['observed_cost'] == 1
+    hand = read_hand(ocr_reader, np.asarray(Image.open(args.fixtures / 'mixed-upgrade-hand.png').convert('RGB')),
+                     db, 'logic', effective_rows=bound)
+    assert [card.card_id for card in hand] == [23, 137, 136]
+    checks.append('mixed_base_upgraded_support_plus_plus_conserve_hand')
+    frame = np.asarray(Image.open(args.fixtures / 'selected-cost-square-glyph.png').convert('RGB'))
+    row, effect = resolve_detail_frame(db, [742], ocr_reader, frame, card_box=[387, 885, 191, 248])
+    assert row['id'] == 742 and effect is None
+    checks.append('square_latin_icon_does_not_change_cost_or_conditions')
     args.output.write_text(json.dumps({'passed': True, 'live_inputs': 0, 'checks': checks, 'loadout': result},
                                       ensure_ascii=False, indent=2), 'utf-8')
-    print('Real Maa inventory replay passed: 19 cards, customization, memory, P items, stats, turn order, effects, negative page')
+    print('Real Maa inventory and mixed base/upgraded/++ hand replay passed; inputs=0')
     db.close()
 
 

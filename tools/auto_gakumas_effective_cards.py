@@ -57,7 +57,11 @@ def effect_text_lines(lines, *, box_key='bbox'):
         x, y, right, bottom = bounds(line)
         # Punctuation marks a wrapped phrase such as 時、, not a glyph icon.
         raw = unicodedata.normalize('NFKC', line['text']).strip()
-        icon_text = len(raw) <= 1 or bool(re.fullmatch(r'\+\d', raw))
+        # A square stat icon can produce several Latin glyphs (e.g. SS),
+        # even though it occupies one icon box. Its following stat phrase
+        # supplies the meaning; Latin prose elsewhere is retained.
+        letter_icon = raw.isascii() and raw.isalpha() and right-x <= 1.5*(bottom-y)
+        icon_text = len(raw) <= 1 or bool(re.fullmatch(r'\+\d', raw)) or letter_icon
         numeric_icon = bool(re.fullmatch(r'\+?\d', raw))
         # Single-character grammatical continuations can wrap onto the next
         # effect row. They are words even without their original punctuation.
@@ -65,7 +69,7 @@ def effect_text_lines(lines, *, box_key='bbox'):
             icon_text = False
         if icon_text and any(
             len(compact(other['text'])) > 1
-            and (not numeric_icon or compact(other['text']).startswith(labels))
+            and (not (numeric_icon or letter_icon) or compact(other['text']).startswith(labels))
             and bounds(other)[0] > (x+right)/2
             and abs((bounds(other)[1]+bounds(other)[3]-y-bottom)/2) <= 12
             for other in lines
@@ -301,6 +305,16 @@ def resolve_detail(db, owned_ids, lines):
     exact = [(row, title) for row, title in matches if compact(row['name']) == title]
     if exact:
         matches = exact
+    elif len(matches) > 1:
+        # A support-enhanced 'X++' uses the upgraded X+ template. The deck
+        # may contain both X and X+; stripping every plus makes those two
+        # catalog variants collide. Keep the observed upgrade tier here,
+        # then bind_hand_copies conserves the owned multiplicities below.
+        upgraded = [(row, title) for row, title in matches
+                    if title.endswith('++') and compact(row['name']).endswith('+')
+                    and row.get('upgraded')]
+        if len(upgraded) == 1:
+            matches = upgraded
     if len(matches) != 1:
         raise EffectiveCardError('Selected title does not uniquely identify an owned variant')
     original, title = matches[0]

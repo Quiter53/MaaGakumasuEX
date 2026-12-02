@@ -33,6 +33,12 @@ def test_owned_effect_icon_grouping_preserves_duration_and_wrapped_numbers():
     label = line('好印象', 210, 280, 90)
     value = line('7', 315, 280, 30)
     assert owned_effect_lines({'lines': [label, value]}) == [label, value]
+    cost_icon = line('SS', 28, 251, 37)
+    cost_label = line('やる気消費2', 55, 251, 152)
+    assert owned_effect_lines({'lines': [cost_icon, cost_label]}) == [cost_label]
+    prose = line('SS', 28, 251, 37)
+    ordinary = line('以上の場合', 80, 251, 150)
+    assert owned_effect_lines({'lines': [prose, ordinary]}) == [prose, ordinary]
 
 
 def test_increase_spelling_does_not_change_numbers_or_effect_direction():
@@ -51,6 +57,29 @@ def row():
 
 def assign(lhs, value, op='+='):
     return {'type': 'assignment', 'lhs': lhs, 'op': op, 'rhs': {'type': 'number', 'value': value}}
+
+
+def test_support_plus_plus_uses_upgraded_template_with_both_owned_variants():
+    from types import SimpleNamespace
+
+    from auto_gakumas_effective_cards import resolve_detail, bind_hand_copies
+    def variant(cid, upgraded, genki, impression):
+        return {'id': cid, 'name': 'やる気は満点' + ('+' if upgraded else ''), 'upgraded': upgraded,
+                'upgraded_id': None if upgraded else 137,
+                'description': f'元気+{genki}\n好印象+{impression}',
+                'parsed_effects_json': json.dumps({'cost': [], 'actions': [
+                    {'actions': [assign('genki', genki), assign('goodImpressionTurns', impression)]}]})}
+    cards = {136: variant(136, False, 1, 4), 137: variant(137, True, 2, 5)}
+    db = SimpleNamespace(get_card_by_id=cards.get)
+    lines = [{'text': text, 'bbox': [113, y, 360, y+25]} for text, y in
+             [('やる気は満点++', 298), ('Mental', 333), ('元気+4', 363), ('好印象+5', 401)]]
+    row, effect = resolve_detail(db, [136, 137], lines)
+    assert row['id'] == 137 and effect['template_id'] == 137
+    assert effect['edits'] == [{'variable': 'genki', 'before': 2, 'after': 4}]
+    bound, overlays = bind_hand_copies(db, [136, 137], {0: row, 1: row}, {0: effect, 1: effect},
+                                      lambda index, ids: resolve_detail(db, ids, lines))
+    assert [item['id'] for item in bound.values()] == [137, 136]
+    assert overlays[1]['owned_id'] == 136 and overlays[1]['template_id'] == 137
 
 
 def test_observed_support_bonus_preserves_conditional_bonus_and_cost():
