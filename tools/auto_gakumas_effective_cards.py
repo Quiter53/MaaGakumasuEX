@@ -40,6 +40,35 @@ def description_text(text):
     return text
 
 
+def effect_text_lines(lines, *, box_key='bbox'):
+    """Separate OCR'd effect icons from the full text label on the same row.
+
+    A stat icon may be read as a short glyph or '+1'. Its center precedes the
+    label; numeric values after labels and numbers on wrapped rows are text.
+    """
+    labels = ('好印象', 'やる気', '元気', '好調', '集中', 'スキルカード')
+
+    def bounds(line):
+        x, y, a, b = line[box_key]
+        return (x, y, x+a, y+b) if box_key == 'box' else (x, y, a, b)
+
+    result = []
+    for line in lines:
+        x, y, right, bottom = bounds(line)
+        # Punctuation marks a wrapped phrase such as 時、, not a glyph icon.
+        raw = unicodedata.normalize('NFKC', line['text']).strip()
+        icon_text = len(raw) <= 1 or bool(re.fullmatch(r'\+\d', raw))
+        if icon_text and any(
+            compact(other['text']).startswith(labels)
+            and bounds(other)[0] > (x+right)/2
+            and abs((bounds(other)[1]+bounds(other)[3]-y-bottom)/2) <= 12
+            for other in lines
+        ):
+            continue
+        result.append(line)
+    return result
+
+
 def detail_body(lines):
     """Read the ordered effect rows beneath the selected card's type label."""
     labels = [line for line in lines if compact(line['text']).casefold() in ('mental', 'active', 'trouble')]
@@ -47,20 +76,12 @@ def detail_body(lines):
         raise EffectiveCardError('Selected card type label is not unique')
     top = labels[0]['bbox'][3]
     groups = []
-    for line in sorted(lines, key=lambda item: (item['bbox'][1]+item['bbox'][3])/2):
+    for line in sorted(effect_text_lines(lines), key=lambda item: (item['bbox'][1]+item['bbox'][3])/2):
         x, y, right, bottom = line['bbox']
         text = compact(line['text'])
         if y < top-3 or not text or text == '+':
             continue
         center = (y+bottom)/2
-        if right <= 120 and len(unicodedata.normalize('NFKC', line['text']).strip()) == 1 and (
-            not text.isdigit() or 75 <= x < right <= 110
-        ) and any(
-            other['bbox'][0] > x and other['bbox'][2] > 120 and len(compact(other['text'])) > 1
-            and abs((other['bbox'][1]+other['bbox'][3])/2-center) <= 12
-            for other in lines
-        ):
-            continue  # Icon beside a label, including a fist read as "1"; preserve lone wrapped text.
         if groups and abs(groups[-1][0]-center) <= 12:
             groups[-1][1].append((x, text))
         else:
