@@ -225,30 +225,12 @@ def read_bonus_turns(rgb, ocr):
     cyan = (b > 180) & (g > 125) & (r < 150) & (b-r > 65)
     if cyan.sum() < 12 or (patch.min(2) > 225).mean() <= .20:
         return 0, {'roi': roi, 'pill': False}
-    # The white capsule is a single enclosed 56x36 component. Stage beams
-    # can supply both white and cyan pixels, but not this bounded label.
+    # Verify the capsule's four white inner edges, outside its blue text.
+    # Its white fill can merge with animated stage lights, so connected
+    # component bounds are not a reliable way to locate this fixed widget.
     white = patch.min(2) > 225
-    seen = np.zeros_like(white)
-    capsule = False
-    for cy, cx in zip(*np.nonzero(white)):
-        if seen[cy, cx]:
-            continue
-        stack, points = [(cy, cx)], []
-        seen[cy, cx] = True
-        while stack:
-            py, px = stack.pop()
-            points.append((py, px))
-            for dy, dx in ((0, 1), (0, -1), (1, 0), (-1, 0)):
-                ny, nx = py+dy, px+dx
-                if 0 <= ny < h and 0 <= nx < w and white[ny, nx] and not seen[ny, nx]:
-                    seen[ny, nx] = True
-                    stack.append((ny, nx))
-        left, right = min(px for _, px in points), max(px for _, px in points)+1
-        top, bottom = min(py for py, _ in points), max(py for py, _ in points)+1
-        if 0 < left < right < w and 0 < top < bottom < h and right-left >= 45 and bottom-top >= 25:
-            capsule = True
-            break
-    if not capsule:
+    edges = ((24, 4, 48, 8), (24, 33, 48, 36), (10, 14, 15, 25), (59, 14, 62, 25))
+    if any(white[top:bottom, left:right].mean() < .90 for left, top, right, bottom in edges):
         return 0, {'roi': roi, 'pill': False}
     result = ocr.recognize_array(rgb[y:y+h, x:x+w], only_rec=True)
     text = ''.join(unicodedata.normalize('NFKC', result.get('text', '')).split())
