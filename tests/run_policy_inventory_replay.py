@@ -97,6 +97,14 @@ def main():
                     result = selected_detail(ctx, settled, foil_cards, foil_cards[1])
                 assert result is target and controller.clicks == [(358, 885)]
                 checks.append('foil_sparkle_waits_for_same_row_before_selecting_or_reading')
+                from custom.hif import read_hif_selected_card_reward
+                from custom.produce.rewards import ProduceChooseRewardAuto
+                for frame in [*reward_frames, settled, glint, target]:
+                    assert read_hif_selected_card_reward(context, frame) is not None
+                    assert ProduceChooseRewardAuto._reward_kind(context, frame) == 'card'
+                for name in ('home-negative.png', 'preparation-day6-action.png', 'notebook-closing.png'):
+                    assert read_hif_selected_card_reward(context, pixels(args.fixtures / name)) is None, name
+                checks.append('selected_supply_card_reenters_shared_reward_strategy_with_real_ocr')
                 from custom.hif import is_hif_change_source
                 from custom.removal import read_selected_card
                 from custom.policy_exchange import title_key, source_title
@@ -353,10 +361,12 @@ def main():
             except Exception as error:
                 errors.append(repr(error))
                 return False
+    from custom.reco.hif import ProduceHIFSelectedCardReward
+    ocr_reader.resource.register_custom_recognition('ProduceHIFSelectedCardReward', ProduceHIFSelectedCardReward())
     ocr_reader.resource.register_custom_action('ReplayPolicyInventory', Replay())
     job = ocr_reader.tasker.post_task('ReplayPolicyInventory', {'ReplayPolicyInventory': {
         'recognition': 'DirectHit', 'action': 'Custom', 'custom_action': 'ReplayPolicyInventory'}}).wait()
-    assert job.succeeded and not errors and len(checks) == 17, errors or checks
+    assert job.succeeded and not errors and len(checks) == 18, errors or checks
     loadout = build_inventory(api, db, documents['inventory'], documents['profile'])
     worker = SimpleNamespace(db=db, loadout=loadout, _frame_reader=SimpleNamespace(ocr=ocr_reader))
     result = battle_snapshot(worker, loadout, documents['battle'])

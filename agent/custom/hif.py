@@ -244,6 +244,7 @@ def read_hif_resume(context, image):
         "ProduceHIFShopEntryFlag",
         "ProduceHIFShopFlag",
         "ProduceHIFSupplyFlag",
+        "ProduceHIFSelectedCardRewardFlag",
         "ProduceHIFSupplyReceiptFlag",
         "ProduceCardsFlag",
         "ProduceChooseItemFlag",
@@ -735,6 +736,17 @@ def read_hif_supply_receipt(context, image):
         if match and match.value == "receive" and 200 <= x < x + w <= 550 and 1010 <= y < y + h <= 1180:
             boxes.append([x, y, w, h])
     return boxes[0] if len(boxes) == 1 else None
+
+
+def read_hif_selected_card_reward(context, image):
+    """An expanded card reward remains a choice, not a generic gift receipt."""
+    receive = read_hif_supply_receipt(context, image)
+    if receive is None:
+        return None
+    # Reuse the existing card-reward proof (panel + Receive/Remove/Reroll).
+    # Its selected-detail branch already works; the HIF routing omitted it.
+    detail = context.run_recognition('ProduceChooseCardRewardFlag', image)
+    return receive if detail and detail.hit else None
 
 
 def read_schedule(context, image):

@@ -78,3 +78,16 @@ def test_resume_and_active_loop_share_receipt_node_before_generic_buttons():
     assert data[name]["recognition"]["param"]["custom_recognition"] == "ProduceHIFSupplyReceipt"
     # The activity tile still belongs to the configured day-three strategy.
     assert data["ProduceHIFSupplyFlag"]["action"]["param"]["custom_action"] == "ProduceHIFChooseSupplyAuto"
+
+
+def test_expanded_card_reward_routes_to_policy_before_generic_receipt():
+    data = json.loads((ROOT / 'assets/resource/base/pipeline/ProduceHIF.json').read_text('utf8'))
+    name = 'ProduceHIFSelectedCardRewardFlag'
+    route = data['ProduceEntryHIF']['next']
+    assert route.index('[JumpBack]' + name) < route.index('[JumpBack]ProduceHIFSupplyReceiptFlag')
+    assert data[name]['action']['type'] == 'DoNothing'
+    assert data[name]['next'] == ['ProduceChooseRewardStrategy']
+    context = Mock()
+    context.run_recognition.side_effect = lambda node, image: SimpleNamespace(
+        hit=node == name, best_result=SimpleNamespace(box=BUTTON.box))
+    assert read_hif_resume(context, None) == BUTTON.box

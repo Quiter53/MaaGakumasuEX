@@ -118,6 +118,15 @@ class ProduceHIFSupplyReceipt(CustomRecognition):
         return CustomRecognition.AnalyzeResult(box=box, detail={"stage": "supply_receipt"}) if box else None
 
 
+@AgentServer.custom_recognition("ProduceHIFSelectedCardReward")
+class ProduceHIFSelectedCardReward(CustomRecognition):
+    def analyze(self, context, argv):
+        from ..hif import read_hif_selected_card_reward
+
+        box = read_hif_selected_card_reward(context, argv.image)
+        return CustomRecognition.AnalyzeResult(box=box, detail={"stage": "selected_card_reward"}) if box else None
+
+
 @AgentServer.custom_recognition("ProduceHIFCustomization")
 class ProduceHIFCustomization(CustomRecognition):
     def analyze(self, context, argv):

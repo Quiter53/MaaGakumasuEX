@@ -127,6 +127,7 @@
       "[JumpBack]ProduceCloseCardDetail",
       "[JumpBack]ProduceCancelRewardRemoveDialog",
       "[JumpBack]ProduceCancelRewardSelection",
+      "[JumpBack]ProduceHIFSelectedCardRewardFlag",
       "[JumpBack]ProduceChooseGetFlag",
       "[JumpBack]ProduceChooseStrengthenFlag",
       "[JumpBack]ProduceHIFDeleteFlag",
@@ -252,6 +253,19 @@
       }
     },
     "post_delay": 0
+  },
+  "ProduceHIFSelectedCardRewardFlag": {
+    "recognition": {
+      "type": "Custom",
+      "param": {
+        "custom_recognition": "ProduceHIFSelectedCardReward"
+      }
+    },
+    "action": {
+      "type": "DoNothing",
+      "param": {}
+    },
+    "next": ["ProduceChooseRewardStrategy"]
   },
   "ProduceHIFSupplyReceiptFlag": {
     "recognition": {
