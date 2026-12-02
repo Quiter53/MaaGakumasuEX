@@ -18,6 +18,23 @@ def test_exam_wording_preserves_start_trigger_and_battle_upgrade_duration():
     assert description_text('手札をすべてこのターン中強化') != description_text('手札をすべてレッスン中強化')
 
 
+def test_owned_effect_icon_grouping_preserves_duration_and_wrapped_numbers():
+    from auto_gakumas_inventory import owned_effect_lines
+    def line(text, x, y, w):
+        return {'text': text, 'box': [x, y, w, 30]}
+    icon = line('0', 246, 161, 40)
+    label = line('好印象+7', 275, 161, 117)
+    number = line('4', 190, 200, 30)
+    duration = line('ターンの間', 235, 200, 180)
+    wrapped = line('5', 190, 240, 30)
+    rows = [icon, label, number, duration, wrapped]
+    assert owned_effect_lines({'lines': rows}) == rows[1:]
+    # A number after its label is an effect value, not a preceding icon.
+    label = line('好印象', 210, 280, 90)
+    value = line('7', 315, 280, 30)
+    assert owned_effect_lines({'lines': [label, value]}) == [label, value]
+
+
 def test_increase_spelling_does_not_change_numbers_or_effect_direction():
     from auto_gakumas_effective_cards import description_text
     assert description_text('好印象増加量增加+50%（5ターン）') == description_text('好印象増加量増加+50%（5ターン）')

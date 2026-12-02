@@ -92,13 +92,14 @@ def customization_levels(db, row, record):
 
 
 def owned_effect_lines(record):
-    # Effect icons can be OCR'd as a lone 0 before the first condition. Their
-    # fixed left column and a text label on the same row distinguish them from
-    # a wrapped numeric value, which must remain part of the description.
+    # Effect icons become isolated 0/G/十 characters before their stat label.
+    # Associate them with that same-row label instead of a pixel-width cutoff:
+    # OCR box edges move even when the rendered effect remains identical.
+    labels = ('好印象', 'やる気', '元気', '好調', '集中', 'スキルカード')
     return [r for r in record['lines'] if not (
-        len(compact(r['text'])) <= 1 and r['box'][0] + r['box'][2] <= 285 and r['box'][2] <= 40
-        and any(other['box'][0] > r['box'][0] and other['box'][0]+other['box'][2] > 300
-                and len(compact(other['text'])) > 1
+        len(compact(r['text'])) <= 1
+        and any(other['box'][0] > r['box'][0]+r['box'][2]/2
+                and compact(other['text']).startswith(labels)
                 and abs(other['box'][1]+other['box'][3]/2-r['box'][1]-r['box'][3]/2) < 12
                 for other in record['lines']))]
 

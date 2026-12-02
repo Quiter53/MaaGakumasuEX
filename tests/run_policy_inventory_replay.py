@@ -96,6 +96,9 @@ def main():
                 assert enhanced['title'] == '冒険心++', enhanced
                 assert inventory_card(db, enhanced)['id'] == exact_card(db, '冒険心+')['id']
                 assert enhanced['current_effect']['cost'][0]['text'] == '-1'
+                icon_path = args.fixtures / 'owned-support-effect-icons.png'
+                icons = reader.read_owned_effect(pixels(icon_path), icon_path)
+                assert inventory_card(db, dict(enhanced, current_effect=icons))['id'] == inventory_card(db, enhanced)['id']
                 for invalid in ({'title': '冒険心++'},
                                 dict(enhanced, current_effect=reader.read_owned_effect(
                                     pixels(args.fixtures / 'home-negative.png'), enhanced_path))):
