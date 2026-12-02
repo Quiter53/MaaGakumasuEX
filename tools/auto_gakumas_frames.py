@@ -107,6 +107,36 @@ def reader_for(worker):
     return worker._frame_reader
 
 
+def recognize_frame(reader, frame):
+    """Use EX's 720p battle anchors when upstream sees a generic SKIP page.
+
+    Upstream's skip-button ROI is below the actual EX exam button. If its
+    turn-label OCR also misses, a valid hand becomes a cutscene. Reclassify
+    only after the normal EX health/hand and complete exam HUD all agree;
+    parse battle effects normally so transient overlays still block input.
+    """
+    obs = reader.recognize(frame)
+    if obs.scene_type != 'skip' or frame.shape[:2] not in ((1279, 720), (1280, 720)):
+        return obs
+    from auto_gakumas_hud import read_hif_hud
+    from auto_gakumas_hand import _slots
+    hud = read_hif_hud(frame, reader.ocr)
+    if any(hud.get(key) is None for key in ('stamina', 'genki', 'score', 'remaining')):
+        return obs
+    node = reader.ocr.resource.get_node_object('ProduceRecognitionHealthFlag').recognition
+    pixels = np.ascontiguousarray(frame[:, :, ::-1])
+    health = reader.ocr.tasker.post_recognition(node.type, node.param, pixels).wait().get()
+    if not health.nodes[0].recognition.hit or not _slots(reader.ocr, frame):
+        return obs
+    lines = reader.ocr.recognize_array(frame)['lines']
+    if not any(line['text'].strip().upper() == 'SKIP'
+               and 620 <= line['bbox'][0] < line['bbox'][2] <= 710
+               and 770 <= line['bbox'][1] < line['bbox'][3] <= 830 for line in lines):
+        return obs
+    return reader._parse_battle_screen(frame, lines, reader.plan,
+                                      reader._parse_week_and_stats(lines, frame))
+
+
 def initial_state(worker, document, obs, *, continuous=False):
     """Validate an explicitly verified first turn, never a guessed continuation."""
     from auto_gakumas_worker import BUFF_KEYS, BridgeError, require_int, require_list, require_object
@@ -333,7 +363,7 @@ def _handle_continuous_frame(worker, request, document, digest):
     if frame.shape[1] != 720 or frame.shape[0] not in (1279, 1280):
         raise BridgeError('invalid_frame', '需要 720×1280 游戏原图（允许 1279 高度）')
     reader = reader_for(worker)
-    obs = reader.recognize(frame)
+    obs = recognize_frame(reader, frame)
     if op == 'frame_reward':
         layout = request.get('reward_layout', 'reward')
         if layout not in ('reward', 'change'):
@@ -512,7 +542,7 @@ def _handle_legacy_frame(worker, request):
     if frame.shape[1] != 720 or frame.shape[0] not in (1279, 1280):
         raise BridgeError('invalid_frame', '需要 720×1280 游戏原图（允许 1279 高度），不能传桌面截图')
     reader = reader_for(worker)
-    obs = reader.recognize(frame)
+    obs = recognize_frame(reader, frame)
     if request['op'] == 'frame_battle':
         from auto_gakumas_hud import read_hif_hud
         from auto_gakumas_hand import HandReadError, read_hand

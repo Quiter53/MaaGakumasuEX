@@ -462,6 +462,20 @@ def main():
     light_result = battle_snapshot(worker, second, light_snapshot)
     assert light_result['battle_start']['total_turns'] == 12
     checks.append('round2_22_cards_customization_and_all_12_turns_reocr')
+    from auto_gakumas_frames import recognize_frame
+    from demo.vision.live_adb_recognizer import LiveScreenRecognizer
+    battle_reader = LiveScreenRecognizer(db=db, plan='logic', scenario_id='hif_honsen', p_idol_id=125)
+    battle_reader.ocr = battle_reader.en_ocr = ocr_reader
+    skip_pixels = np.asarray(Image.open(args.fixtures / 'battle-skip-misclassification.png').convert('RGB'))
+    assert battle_reader.recognize(skip_pixels).scene_type == 'skip'
+    adapted = recognize_frame(battle_reader, skip_pixels)
+    assert adapted.scene_type == 'battle_turn' and not adapted.buff_hud_occluded
+    for name in ('home-negative.png', 'reward-foil-target.png', 'heart-motivation-icon-digits.png'):
+        negative = np.asarray(Image.open(args.fixtures / name).convert('RGB'))
+        original = battle_reader.recognize(negative)
+        adapted = recognize_frame(battle_reader, negative)
+        assert adapted.scene_type == original.scene_type
+    checks.append('native_exam_hand_and_hud_disambiguate_skip_without_accepting_other_pages')
     from auto_gakumas_effective_cards import resolve_detail_frame
     pastel = exact_card(db, 'パステル気分+')
     pastel_pixels = np.asarray(Image.open(args.fixtures / 'pastel-motivation-icon-alphanumeric.png').convert('RGB'))
