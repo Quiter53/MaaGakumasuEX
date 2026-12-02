@@ -81,6 +81,22 @@ def main():
                 assert selected_detail(ctx, reward_frames[1], reward_cards, reward_cards[2]) is None
                 assert controller.clicks == []
                 checks.append('reward_selection_native_ocr_acknowledgement_and_changed_page')
+                from custom.produce.rewards import ProduceChooseRewardAuto
+                settled = pixels(args.fixtures / 'reward-foil-settled.png')
+                glint = pixels(args.fixtures / 'reward-foil-glint.png')
+                target = pixels(args.fixtures / 'reward-foil-target.png')
+                foil_cards = [{'box': b} for b in [[158,822,124,124], [297,824,122,122], [437,825,122,122]]]
+                assert not ProduceChooseRewardAuto._reward_frames_stable(
+                    ProduceChooseRewardAuto._scene_signature(settled, foil_cards),
+                    ProduceChooseRewardAuto._scene_signature(glint, foil_cards))
+                frames = iter([glint, settled, glint, target, target])
+                controller = RewardController()
+                controller.post_screencap = lambda: SimpleNamespace(wait=lambda: SimpleNamespace(get=lambda: next(frames)))
+                ctx.tasker.controller = controller
+                with patch('custom.policy_reward.time.sleep'):
+                    result = selected_detail(ctx, settled, foil_cards, foil_cards[1])
+                assert result is target and controller.clicks == [(358, 885)]
+                checks.append('foil_sparkle_waits_for_same_row_before_selecting_or_reading')
                 from custom.hif import is_hif_change_source
                 from custom.removal import read_selected_card
                 from custom.policy_exchange import title_key, source_title
@@ -340,7 +356,7 @@ def main():
     ocr_reader.resource.register_custom_action('ReplayPolicyInventory', Replay())
     job = ocr_reader.tasker.post_task('ReplayPolicyInventory', {'ReplayPolicyInventory': {
         'recognition': 'DirectHit', 'action': 'Custom', 'custom_action': 'ReplayPolicyInventory'}}).wait()
-    assert job.succeeded and not errors and len(checks) == 16, errors or checks
+    assert job.succeeded and not errors and len(checks) == 17, errors or checks
     loadout = build_inventory(api, db, documents['inventory'], documents['profile'])
     worker = SimpleNamespace(db=db, loadout=loadout, _frame_reader=SimpleNamespace(ocr=ocr_reader))
     result = battle_snapshot(worker, loadout, documents['battle'])
