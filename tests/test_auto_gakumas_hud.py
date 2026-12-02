@@ -108,6 +108,8 @@ def actual_replay(tmp_path_factory):
     ("fixtures/hif-main-inventory/turn-nine-ocr-comma.png", (23, 72, 21950)),
     ("fixtures/hif-main-inventory/score-glyph-false-border.png", (41, 106, 44983)),
     ("fixtures/hif-main-inventory/last-turn-score-419277.png", (42, 66, 419277)),
+    ("fixtures/hif-main-inventory/score-portrait-specks-7474.png", (42, 73, 7474)),
+    ("fixtures/hif-selection-route/exam2-copies-detail-0.png", (18, 1, 710)),
 ])
 def test_actual_exam_numbers(actual_replay, relative, expected):
     result = actual_replay[relative]
@@ -117,6 +119,17 @@ def test_actual_exam_numbers(actual_replay, relative, expected):
 @pytest.mark.parametrize('turn', (1, 2))
 def test_selection_remaining_turns_are_observed(actual_replay, turn):
     assert actual_replay[f'fixtures/hif-selection-route/exam1-turn{turn}.png']['remaining'] == 11-turn
+
+
+@pytest.mark.parametrize('relative,expected', [
+    ('fixtures/hif-selection-route/final-turn-detail-4.png', 7380),
+    ('fixtures/hif-main-details/detail-018.png', 22231),
+    ('fixtures/hif-main-details/detail-132.png', 59891),
+    ('fixtures/hif-main-details/detail-136.png', 70361),
+    ('fixtures/hif-main-details/detail-139.png', 71514),
+])
+def test_portrait_and_border_fragments_do_not_become_score_punctuation(actual_replay, relative, expected):
+    assert actual_replay[relative]['score'] == expected
 
 
 def test_added_turn_pill_is_included(actual_replay):
@@ -147,6 +160,7 @@ def test_main_round_pointer_and_stage_light(actual_replay, name):
     ('fixtures/hif-main-inventory/logic-counter-bright-hand.png', {'motivation': 12, 'goodImpressionTurns': 6}),
     ('fixtures/hif-main-inventory/logic-counter-15-19.png', {'motivation': 19, 'goodImpressionTurns': 15}),
     ('fixtures/hif-main-inventory/last-turn-score-419277.png', {'motivation': 53, 'goodImpressionTurns': 199}),
+    ('fixtures/hif-main-inventory/score-portrait-specks-7474.png', {'motivation': 25, 'goodImpressionTurns': 44}),
 ])
 def test_logic_status_counters_use_720p_slots(actual_replay, relative, expected):
     assert actual_replay[relative]['logic_buffs'] == expected
@@ -184,6 +198,10 @@ if __name__ == '__main__':
                   'last-turn-score-419277.png'))
     cases.append('fixtures/hif-main-inventory/logic-counter-bright-hand.png')
     cases.append('fixtures/hif-main-inventory/logic-counter-15-19.png')
+    cases.append('fixtures/hif-main-inventory/score-portrait-specks-7474.png')
+    cases.extend('fixtures/hif-selection-route/' + name for name in
+                 ('exam2-copies-detail-0.png', 'final-turn-detail-4.png'))
+    cases.extend(f'fixtures/hif-main-details/detail-{index:03}.png' for index in (18, 132, 136, 139))
     cases.append('fixtures/hif-selection-route/selection3-exam1-final-ready.png')
     cases.extend('fixtures/hif-selection-route/' + name for name in
                  ('selection3-exam1-after-tea.png', 'selection3-exam1-after-smile.png'))

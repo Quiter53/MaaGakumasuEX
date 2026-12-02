@@ -96,7 +96,7 @@ def integer_line(result, maximum):
     return values[0] if len(values) == 1 else None
 
 
-def outlined_digit_mask(patch):
+def outlined_digit_mask(patch, *, min_height=0):
     """Keep white glyph components supported by the HUD's dark text outline.
 
     Stage lights and the idol's skin can share the white fill color, but do
@@ -133,19 +133,22 @@ def outlined_digit_mask(patch):
         center = (left+right)/2
         left_outline = sum(bool(dark[y, x]) for y, x in border if x < center)
         right_outline = sum(bool(dark[y, x]) for y, x in border if x > center)
-        if left_outline and right_outline:
+        # Rim fragments and portrait highlights can have dark neighbors too,
+        # but are much shorter than the integer font in these located fields.
+        glyph_height = max(y for y, _ in points) - min(y for y, _ in points) + 1
+        if left_outline and right_outline and glyph_height >= min_height:
             for y, x in points:
                 keep[y, x] = True
     return keep
 
 
-def read_number(ocr, rgb, roi, maximum, *, white_text=False, outlined_text=False):
+def read_number(ocr, rgb, roi, maximum, *, white_text=False, outlined_text=False, min_glyph_height=0):
     x, y, w, h = roi
     patch = np.ascontiguousarray(rgb[y:y+h, x:x+w, :3])
     if white_text:
         # The score is white text drawn over the moving idol portrait. Isolate
         # that font color before recognition; its dark outline is background.
-        foreground = outlined_digit_mask(patch) if outlined_text else patch.min(axis=2) >= 245
+        foreground = outlined_digit_mask(patch, min_height=min_glyph_height) if outlined_text else patch.min(axis=2) >= 245
         patch = np.repeat(np.where(foreground, 0, 255)[:, :, None], 3, axis=2).astype(np.uint8)
     # These ROIs already locate one number. Running a text detector again
     # splits outlined digits into their holes (26 -> 6, 78 -> 0/O).
@@ -240,7 +243,9 @@ def read_hif_hud(rgb, ocr, *, kind='exam'):
         return {'stamina': None, 'genki': None, 'score': None, 'evidence': {'reason': 'active player frame not found'}}
     hp, hp_evidence = read_number(ocr, rgb, HP_ROI, 99)
     genki, genki_evidence = read_number(ocr, rgb, GENKI_ROI, 99999, white_text=True)
-    score, score_evidence = read_number(ocr, rgb, roi, 99999999, white_text=True)
+    # Score glyphs are about 30px tall; shorter outlined fragments belong to
+    # the portrait/frame. Small buff-counter glyphs use their own mask above.
+    score, score_evidence = read_number(ocr, rgb, roi, 99999999, white_text=True, outlined_text=True, min_glyph_height=16)
     remaining, turn_evidence = read_number(ocr, rgb, TURN_ROI, 99)
     extra, bonus_evidence = read_bonus_turns(rgb, ocr)
     turn_evidence.update(base=remaining, bonus=extra, bonus_evidence=bonus_evidence)
