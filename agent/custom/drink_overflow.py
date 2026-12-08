@@ -2,7 +2,7 @@
 
 Rows are anchored by their checkbox, never by row height or unique drink ID.
 Scrollbar position converts visible row coordinates into stable list positions.
-No confirmation is permitted until the complete list and selection are verified.
+If ranking cannot finish, keep the current selection through the same dialog.
 """
 
 import re
@@ -57,6 +57,7 @@ class View:
     maximum: float
     top_edge: bool | None = None
     bottom_edge: bool | None = None
+    scroll_geometry: tuple | None = None
 
     @property
     def at_top(self):
@@ -74,6 +75,7 @@ def read_view(image):
     b, g, r = image[TOP:BOTTOM, 676:686, :3].transpose(2, 0, 1).astype(np.int16)
     thumb = (r > 80) & (r < 175) & (abs(r - g) < 15) & (abs(r - b) < 15)
     bars = [(a, b) for a, b in _runs(thumb.sum(axis=1) >= 2, gap=2) if b - a >= 80]
+    geometry = None
     if len(bars) != 1:
         # Five short rows may fit without scrolling. Treat a missing scrollbar
         # as an unscrollable view; collect() still verifies both section titles,
@@ -95,7 +97,23 @@ def read_view(image):
         if len(tracks) != 1:
             raise RetryOverflow("滚动条轨道端点未核实")
         track_start, track_end = tracks[0]
+        geometry = (start, end, track_start, track_end)
         top_edge, bottom_edge = start - track_start <= 2, track_end - end <= 2
+    rows = []
+    for y, selected in checkboxes(image):
+        item = match(image, [60, y - 43, 86, 86], refine_ambiguous=True)
+        if item is None:
+            raise RetryOverflow(f"饮料图标未核实（列表纵坐标 {y}）")
+        rows.append(Bottle(item["id"], item["name"], y + offset, y, selected))
+    if not rows:
+        raise RetryOverflow("尚未看到完整饮料行")
+    return View(rows, offset, maximum, top_edge, bottom_edge, geometry)
+
+
+def checkboxes(image):
+    """Read row selection independently of bottle identity."""
+    if not reference_frame(image):
+        raise RetryOverflow("饮料保留页尺寸尚未稳定")
     b, g, r = image[TOP:BOTTOM, 610:647, :3].transpose(2, 0, 1).astype(np.int16)
     orange = (r > 235) & (g > 80) & (g < 185) & (b < 85)
     # The emulator's unchecked square is RGB(198,203,206), not neutral
@@ -118,13 +136,8 @@ def read_view(image):
         y = TOP + (start + end) // 2
         if y - 43 < TOP or y + 43 >= BOTTOM:
             continue  # clipped icon: next scroll view
-        item = match(image, [60, y - 43, 86, 86], refine_ambiguous=True)
-        if item is None:
-            raise RetryOverflow(f"饮料图标未核实（列表纵坐标 {y}）")
-        rows.append(Bottle(item["id"], item["name"], y + offset, y, bool(orange[start:end].sum() > 100)))
-    if not rows:
-        raise RetryOverflow("尚未看到完整饮料行")
-    return View(rows, offset, maximum, top_edge, bottom_edge)
+        rows.append((y, bool(orange[start:end].sum() > 100)))
+    return rows
 
 
 def same_view(a, b):
@@ -148,6 +161,7 @@ class OverflowPicker:
     def __init__(self, context):
         self.context = context
         self.controller = context.tasker.controller
+        self.confirm_attempts = 0
 
     def capture(self):
         if self.context.tasker.stopping:
@@ -255,6 +269,20 @@ class OverflowPicker:
                     continue
                 if not any(abs(proposed - value) <= 3 for value in candidates):
                     candidates.append(proposed)
+        if len(candidates) > 1 and view.scroll_geometry and next_view.scroll_geometry:
+            start, end, top, bottom = view.scroll_geometry
+            next_start, next_end, next_top, next_bottom = next_view.scroll_geometry
+            length, next_length = end - start, next_end - next_start
+            # Identical bottles can repeat every row. Use scrollbar travel to
+            # distinguish those translations, but only while track and thumb
+            # geometry agree (elastic thumb changes are not displacement).
+            if (abs(length - next_length) <= 2 and abs(top - next_top) <= 2
+                    and abs(bottom - next_bottom) <= 2 and length > 0):
+                scale = HEIGHT / ((length + next_length) / 2)
+                travel = ((next_start - next_top) - (start - top)) * scale
+                uncertainty = 2 * scale + 3
+                candidates = [value for value in candidates
+                              if abs(value - view.offset - travel) <= uncertainty]
         if len(candidates) != 1:
             raise UnclearAlignment("滚动后的实际行位移未唯一核实")
         return candidates[0]
@@ -406,9 +434,87 @@ class OverflowPicker:
     def zero_remaining(self, image):
         return self.remaining(image) == 0
 
+    def confirm(self, image):
+        """Submit the current selection, then observe two frames off the dialog."""
+        if self.context.tasker.stopping:
+            return False
+        if not reference_frame(image) or not self.context.run_recognition("ProduceKeepDrinkFlag", image).hit:
+            raise RetryOverflow("确认前已不在饮料保留页")
+        button = self.context.run_recognition("ProduceDrinkNoButton", image)
+        if not button or not button.hit or not button.best_result:
+            raise RetryOverflow("保留按钮未核实")
+        x, y, w, h = button.best_result.box
+        if not (w > 0 and h > 0 and 200 <= x + w // 2 <= 520 and 1100 <= y + h // 2 <= 1200):
+            raise RetryOverflow("保留按钮位置不在弹窗底部")
+        if self.context.tasker.stopping or self.confirm_attempts >= 2:
+            return False
+        self.confirm_attempts += 1
+        self.controller.post_click(x + w // 2, y + h // 2).wait()
+        absent = 0
+        for _ in range(10):
+            if self.context.tasker.stopping:
+                return False
+            time.sleep(0.2)
+            frame = self.controller.post_screencap().wait().get()
+            # A failed/black capture cannot prove the dialog has closed.
+            valid = reference_frame(frame) and np.ptp(frame[:, :, :3]) > 20
+            absent = absent + 1 if valid and not self.context.run_recognition("ProduceKeepDrinkFlag", frame).hit else 0
+            if absent >= 2:
+                logger.success("饮料保留：已提交并离开上限选择页")
+                return True
+        raise RetryOverflow("提交保留后页面尚未退出")
+
+    def keep_current(self):
+        """Fallback without bottle ranking: retain ticks, fill known vacancies."""
+        from .scroll import scroll_list
+
+        logger.info("饮料保留：改为保留当前勾选")
+        image = self.capture()
+        # Usually the game has already selected all owned bottles. Read the
+        # counter only to repair a partial selection, not to gate confirmation.
+        try:
+            remaining = self.remaining(image)
+        except RetryOverflow:
+            remaining = None
+        for _ in range(8):
+            if not remaining:
+                break
+            unchecked = [y for y, selected in checkboxes(image) if not selected]
+            if unchecked:
+                if self.context.tasker.stopping:
+                    return False
+                self.controller.post_click(630, unchecked[0]).wait()
+                for _ in range(5):
+                    time.sleep(0.12)
+                    image = self.capture()
+                    after = self.remaining(image)
+                    if after == remaining - 1:
+                        remaining = after
+                        break
+                else:
+                    raise RetryOverflow("补选饮料后剩余名额未减少")
+            else:
+                # Failed ranking normally leaves the list near its bottom.
+                # Scan upward only when slots really need filling.
+                self.capture()
+                if not scroll_list(self.context, (650, 500), (650, 1000)):
+                    raise RetryOverflow("补选饮料时列表未移动")
+                time.sleep(0.15)
+                image = self.capture()
+        if remaining:
+            raise RetryOverflow("尚有空位且未找到可补选饮料")
+        for _ in range(2 - self.confirm_attempts):
+            try:
+                return self.confirm(image)
+            except RetryOverflow:
+                if self.confirm_attempts == 0 or self.confirm_attempts >= 2:
+                    raise
+                image = self.capture()
+        return False
+
     def run(self):
         logger.info("饮料保留：进入上限选择页，开始核实候选")
-        rows, _, _ = self.collect(require_initial=True)
+        rows, image, _ = self.collect(require_initial=True)
         chosen = choose(rows, set(TARGET_NAMES), self.capacity)
         wanted = {i for i, r in enumerate(rows) if any(r is c for c in chosen)}
         logger.info(
@@ -422,7 +528,10 @@ class OverflowPicker:
             self.apply_pass(rows, wanted, False)
         if any(not r.selected and i in wanted for i, r in enumerate(rows)):
             self.apply_pass(rows, wanted, True)
-        final, image, _ = self.collect()
+        changed = any(row.selected != (i in wanted) for i, row in enumerate(rows))
+        final = rows
+        if changed:
+            final, image, _ = self.collect()
         if len(final) != len(rows):
             raise RetryOverflow("确认前候选数量变化")
         selected = set()
@@ -434,36 +543,23 @@ class OverflowPicker:
                 selected.add(i)
         if selected != wanted or len(selected) != self.capacity or not self.zero_remaining(image):
             raise RetryOverflow(f"最终{self.capacity}瓶勾选或剩余名额未核实，不提交")
-        button = self.context.run_recognition("ProduceDrinkNoButton", image)
-        if not button or not button.hit or not button.best_result:
-            raise RetryOverflow("保留按钮未核实")
-        if self.context.tasker.stopping:
-            raise RetryOverflow("任务正在停止")
-        x, y, w, h = button.best_result.box
-        self.controller.post_click(x + w // 2, y + h // 2).wait()
-        for _ in range(8):
-            if self.context.tasker.stopping:
-                return True
-            time.sleep(0.2)
-            image = self.controller.post_screencap().wait().get()
-            if not self.context.run_recognition("ProduceKeepDrinkFlag", image).hit:
-                logger.success(f"饮料保留：已确认{self.capacity}瓶并离开上限选择页")
-                return True
-        logger.warning("饮料保留：提交后页面尚未退出，交回流程重新核实")
-        return True
+        return self.confirm(image)
 
 
 def handle_overflow(context):
     picker = OverflowPicker(context)
-    for distance in (480, 240, 120):
-        picker.scroll_distance = distance
-        try:
-            return picker.run()
-        except UnclearAlignment as error:
-            if distance > 120:
-                logger.info(f"饮料保留：{error}，回到顶部改用{distance // 2}像素短滑动核实")
-                continue
-            logger.warning("饮料保留：三轮滚动仍无法唯一对齐，保留当前选择并交回流程")
-        except RetryOverflow as error:
-            logger.warning("饮料保留：" + str(error) + "；不盲点保留，不中止培育")
-        return True
+    try:
+        return picker.run()
+    except RetryOverflow as error:
+        logger.warning("饮料保留：" + str(error))
+    if context.tasker.stopping:
+        return False
+    try:
+        if picker.keep_current():
+            return True
+    except RetryOverflow as error:
+        logger.warning("饮料保留：" + str(error))
+    if not context.tasker.stopping:
+        logger.error("饮料保留按钮未完成提交，停止任务并保留当前页面")
+        context.tasker.post_stop()
+    return False

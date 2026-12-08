@@ -1,14 +1,14 @@
 """Overflow collection completes on verified inventory coverage, not thumb estimates."""
 import sys
-from pathlib import Path
 from types import SimpleNamespace as NS
+from pathlib import Path
 from unittest.mock import Mock, patch
 
 import numpy as np
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'agent'))
-from custom.drink_overflow import Bottle, OverflowPicker, RetryOverflow, UnclearAlignment, View, handle_overflow
+from custom.drink_overflow import View, Bottle, RetryOverflow, OverflowPicker, UnclearAlignment, handle_overflow
 
 
 class CloudPicker(OverflowPicker):
@@ -24,6 +24,8 @@ class CloudPicker(OverflowPicker):
         self.real_bottom, self.limit = True, 4
         self.scrolls, self.clicks, self.closed = [], [], False
         self.image = np.zeros((1279,720,3),np.uint8)
+        self.image[0,0] = 255
+        self.confirm_attempts = 0
         self.controller = NS(post_click=Mock(side_effect=self.click),
                              post_screencap=Mock(return_value=NS(wait=lambda:NS(get=lambda:self.image))))
         self.context = NS(tasker=NS(stopping=False,controller=self.controller),run_recognition=self.recognize)
@@ -94,7 +96,7 @@ def test_already_correct_selection_submits_without_toggling_any_row():
     with patch('custom.drink_overflow.TARGET_NAMES',{'T'}),patch('custom.drink_overflow.time.sleep'):
         assert picker.run()
     assert picker.closed and len(picker.clicks)==1
-    assert picker.scrolls==[True,True]
+    assert picker.scrolls==[True]
 
 
 def test_three_owned_bottles_still_require_a_verified_bottom():
@@ -189,30 +191,16 @@ def test_row_offset_checks_new_rows_against_old_view_too():
         OverflowPicker.row_offset(before,after)
 
 
-def test_alignment_retry_restarts_with_shorter_scroll_and_stops_after_success():
+def test_alignment_failure_immediately_uses_current_selection():
     picker=Mock()
-    distances=[]
-    def run():
-        distances.append(picker.scroll_distance)
-        if len(distances)==1:raise UnclearAlignment('ambiguous')
-        return True
-    picker.run.side_effect=run
+    picker.run.side_effect=UnclearAlignment('ambiguous')
+    picker.keep_current.return_value=True
+    context=NS(tasker=NS(stopping=False,post_stop=Mock()))
     with patch('custom.drink_overflow.OverflowPicker',return_value=picker):
-        assert handle_overflow(NS())
-    assert distances==[480,240]
-
-
-def test_ambiguous_scroll_recovery_has_three_attempts_and_never_confirms():
-    picker=Mock()
-    distances=[]
-    def run():
-        distances.append(picker.scroll_distance)
-        raise UnclearAlignment('ambiguous')
-    picker.run.side_effect=run
-    with patch('custom.drink_overflow.OverflowPicker',return_value=picker):
-        assert handle_overflow(NS())
-    assert distances==[480,240,120]
-    picker.controller.post_click.assert_not_called()
+        assert handle_overflow(context)
+    picker.run.assert_called_once()
+    picker.keep_current.assert_called_once()
+    context.tasker.post_stop.assert_not_called()
 
 
 @pytest.mark.parametrize('texts,expected', [(['あと0個選択'],0), (['あと ２ 個選択'],2),
@@ -229,3 +217,124 @@ def test_unknown_or_conflicting_selection_counter_is_rejected(texts):
         hit=True,filtered_results=[NS(text=text) for text in texts])))
     with pytest.raises(RetryOverflow,match='剩余可选'):
         OverflowPicker(ctx).remaining(None)
+
+
+def test_repeated_black_vinegar_near_bottom_uses_measured_thumb_travel():
+    before=row_view([('vinegar',471),('vinegar',723),('vinegar',975)],offset=200)
+    after=row_view([('vinegar',445),('vinegar',697),('vinegar',949)])
+    # The requested drag can be 240 px; the clamped list moves only 26 px.
+    before.scroll_geometry=(100,500,0,796)
+    after.scroll_geometry=(113,513,0,796)
+    assert OverflowPicker.row_offset(before,after)==226
+
+
+@pytest.mark.parametrize('geometry', [(113,550,0,796),(113,513,30,796),(210,610,0,796)])
+def test_repeated_bottles_do_not_use_elastic_or_conflicting_scrollbar(geometry):
+    before=row_view([('vinegar',471),('vinegar',723),('vinegar',975)],offset=200)
+    after=row_view([('vinegar',445),('vinegar',697),('vinegar',949)])
+    before.scroll_geometry=(100,500,0,796)
+    after.scroll_geometry=geometry
+    with pytest.raises(UnclearAlignment):
+        OverflowPicker.row_offset(before,after)
+
+
+def test_failed_overflow_ends_outer_dispatch_instead_of_reentering():
+    tasker=NS(stopping=False)
+    tasker.post_stop=Mock(side_effect=lambda: setattr(tasker,'stopping',True))
+    context=NS(tasker=tasker)
+    picker=Mock()
+    picker.run.side_effect=UnclearAlignment('duplicate rows')
+    picker.keep_current.side_effect=RetryOverflow('button absent')
+    attempts=0
+    with patch('custom.drink_overflow.OverflowPicker',return_value=picker):
+        while not tasker.stopping and attempts<5:
+            attempts+=1
+            assert handle_overflow(context) is False
+    assert attempts==1 and picker.run.call_count==1
+    picker.controller.post_click.assert_not_called()
+
+
+def test_confirm_button_that_does_not_close_page_stops_outer_task():
+    class NoClose(CloudPicker):
+        def click(self,x,y):
+            if y>1100:
+                self.clicks.append((x,y))
+                return NS(wait=lambda:None)
+            return super().click(x,y)
+    picker=NoClose()
+    picker.context.tasker.post_stop=Mock()
+    with patch('custom.drink_overflow.OverflowPicker',return_value=picker), \
+            patch('custom.drink_overflow.TARGET_NAMES',{'T'}),patch('custom.drink_overflow.time.sleep'):
+        assert handle_overflow(picker.context) is False
+    picker.context.tasker.post_stop.assert_called_once()
+    assert sum(y>1100 for x,y in picker.clicks)==2
+
+
+@pytest.mark.parametrize('counter_unknown', [False, True])
+def test_unreadable_bottle_or_counter_keeps_existing_ticks_and_confirms(counter_unknown):
+    picker=CloudPicker()
+    if counter_unknown:
+        picker.remaining=Mock(side_effect=RetryOverflow('unreadable counter'))
+        picker.zero_remaining=lambda _: True  # Fake game's acceptance, not policy.
+    with patch.object(picker,'run',side_effect=RetryOverflow('unreadable bottle')), \
+            patch('custom.drink_overflow.OverflowPicker',return_value=picker), \
+            patch('custom.drink_overflow.time.sleep'):
+        assert handle_overflow(picker.context)
+    assert picker.closed and len(picker.clicks)==1 and picker.scrolls==[]
+    assert [i for i,r in enumerate(picker.data) if r.selected]==[2,3,4,5]
+
+
+def test_fallback_fills_vacancies_one_by_one_without_bottle_identification():
+    picker=CloudPicker(selected=(2,3))
+    def ticks(_):
+        return [(r.y,r.selected) for r in picker.stable()[1].rows]
+    with patch('custom.drink_overflow.checkboxes',side_effect=ticks), \
+            patch('custom.drink_overflow.time.sleep'):
+        assert picker.keep_current()
+    assert [i for i,r in enumerate(picker.data) if r.selected]==[0,1,2,3]
+    assert len(picker.clicks)==3 and picker.closed
+
+
+def test_fallback_does_not_reclick_a_checkbox_that_did_not_change_counter():
+    picker=CloudPicker(selected=(2,3))
+    picker.controller.post_click=Mock(return_value=NS(wait=lambda:None))
+    with patch('custom.drink_overflow.checkboxes',return_value=[(420,False)]), \
+            patch('custom.drink_overflow.time.sleep'),pytest.raises(RetryOverflow,match='未减少'):
+        picker.keep_current()
+    picker.controller.post_click.assert_called_once_with(630,420)
+
+
+def test_black_or_single_missing_title_frame_cannot_complete_confirmation():
+    picker=CloudPicker()
+    picker.controller.post_screencap.return_value=NS(wait=lambda:NS(get=lambda:np.zeros_like(picker.image)))
+    with patch('custom.drink_overflow.time.sleep'),pytest.raises(RetryOverflow,match='尚未退出'):
+        picker.confirm(picker.image)
+
+
+def test_stopping_prevents_fallback_input():
+    picker=CloudPicker()
+    picker.context.tasker.stopping=True
+    with pytest.raises(RetryOverflow,match='停止'):
+        picker.keep_current()
+    assert picker.clicks==[]
+
+
+def test_disappearing_button_after_first_attempt_cannot_loop_recovery():
+    picker=CloudPicker()
+    picker.confirm_attempts=1
+    picker.confirm=Mock(side_effect=RetryOverflow('button absent'))
+    with patch('custom.drink_overflow.time.sleep'):
+        assert picker.keep_current() is False
+    picker.confirm.assert_called_once()
+
+
+def test_single_title_miss_is_not_a_successful_exit():
+    picker=CloudPicker()
+    original=picker.recognize
+    seen=iter([True,False,True,True,True,True,True,True,True,True,True])
+    def recognize(name,image):
+        if name=='ProduceKeepDrinkFlag': return NS(hit=next(seen))
+        return original(name,image)
+    picker.context.run_recognition=recognize
+    with patch('custom.drink_overflow.time.sleep'),pytest.raises(RetryOverflow,match='尚未退出'):
+        picker.confirm(picker.image)

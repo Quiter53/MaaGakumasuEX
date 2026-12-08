@@ -1,7 +1,7 @@
 """Cup alignment regression using the shipped atlas, with no private frames."""
 import sys
-from pathlib import Path
 from types import SimpleNamespace
+from pathlib import Path
 from unittest.mock import Mock, patch
 
 import numpy as np
@@ -9,7 +9,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'agent'))
 from custom import drink_visual as visual
-from custom.drink_overflow import read_view, handle_overflow, RetryOverflow
+from custom.drink_overflow import RetryOverflow, read_view, handle_overflow
 from utils.log_presentation import concise_message
 
 
@@ -67,13 +67,14 @@ def test_overflow_reader_uses_refinement_and_preserves_checkbox():
     assert view.rows[0].selected is False
 
 
-def test_unidentified_art_cannot_trigger_selection_or_submit():
+def test_unidentified_art_with_no_confirm_button_cannot_send_input():
     controller = Mock()
     controller.post_screencap.return_value.wait.return_value.get.return_value = overflow_frame(False)
-    context = SimpleNamespace(tasker=SimpleNamespace(stopping=False, controller=controller),
-                              run_recognition=Mock(return_value=SimpleNamespace(hit=True)))
+    context = SimpleNamespace(tasker=SimpleNamespace(stopping=False, controller=controller, post_stop=Mock()),
+                              run_recognition=Mock(side_effect=lambda name,*a,**k: SimpleNamespace(hit=name=='ProduceKeepDrinkFlag')))
     with patch('custom.drink_overflow.time.sleep'):
-        assert handle_overflow(context) is True
+        assert handle_overflow(context) is False
+    context.tasker.post_stop.assert_called_once()
     controller.post_click.assert_not_called()
 
 
