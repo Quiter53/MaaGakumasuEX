@@ -60,6 +60,7 @@ def test_portable_layout_and_private_settings_boundary(tmp_path, prerelease):
         builder.build(runtime,core,target,prerelease=prerelease)
     with ZipFile(tmp_path/'portable.zip') as archive:
         names = set(archive.namelist())
+        assert archive.read('data/card_rules.release.json') == archive.read('config/card_rules.json')
         assert all('tools/' + name in names for name in builder.POLICY_TOOLS)
         assert 'tools/private_probe.py' not in names
         assert not json.loads(archive.read('tools/hif_selection_route.example.json'))['enabled']

@@ -17,13 +17,151 @@
       "name": "集中",
       "career": "集中",
       "builtin": true,
-      "rules": [],
+      "rules": [
+        {
+          "id": "e92e2e1054b64b8e8ed60669277055c9",
+          "card": "仕切り直し",
+          "enabled": true,
+          "limited": false,
+          "singleCopy": false,
+          "customExtraAction": false,
+          "comboTarget": "",
+          "min": 1,
+          "max": 12,
+          "tier": "SR",
+          "mode": "step",
+          "points": [
+            [
+              12,
+              0
+            ],
+            [
+              1,
+              50
+            ]
+          ]
+        },
+        {
+          "id": "7ac8745fe9554ec3b366dfe186771f37",
+          "card": "国民的アイドル",
+          "enabled": true,
+          "limited": false,
+          "singleCopy": false,
+          "customExtraAction": false,
+          "comboTarget": "脚光",
+          "min": 1,
+          "max": 12,
+          "tier": "SR",
+          "mode": "step",
+          "points": [
+            [
+              12,
+              26
+            ],
+            [
+              1,
+              26
+            ]
+          ]
+        },
+        {
+          "id": "76553f3322f743539427a528d33cdb3e",
+          "card": "脚光",
+          "enabled": true,
+          "limited": false,
+          "singleCopy": false,
+          "customExtraAction": false,
+          "comboTarget": "",
+          "min": 1,
+          "max": 12,
+          "tier": "SR",
+          "mode": "step",
+          "points": [
+            [
+              12,
+              12
+            ],
+            [
+              1,
+              14
+            ]
+          ]
+        },
+        {
+          "id": "a33b9843c8a34788b3ff292a3ab5f10f",
+          "card": "あなたがくれた夢",
+          "enabled": true,
+          "limited": false,
+          "singleCopy": false,
+          "customExtraAction": false,
+          "comboTarget": "",
+          "min": 1,
+          "max": 12,
+          "tier": "SSR",
+          "mode": "linear",
+          "points": [
+            [
+              12,
+              50
+            ],
+            [
+              1,
+              50
+            ]
+          ]
+        },
+        {
+          "id": "80223c8939374beb8ba28ada907d6abc",
+          "card": "わたしだけの思い出",
+          "enabled": true,
+          "limited": false,
+          "singleCopy": false,
+          "customExtraAction": true,
+          "comboTarget": "",
+          "min": 1,
+          "max": 12,
+          "tier": "SSR",
+          "mode": "step",
+          "points": [
+            [
+              12,
+              100
+            ],
+            [
+              1,
+              50
+            ]
+          ]
+        },
+        {
+          "id": "bb0b57c76d164bac9220ffff322fef76",
+          "card": "スポットライト",
+          "enabled": true,
+          "limited": false,
+          "singleCopy": false,
+          "customExtraAction": false,
+          "comboTarget": "",
+          "min": 1,
+          "max": 12,
+          "tier": "SR",
+          "mode": "step",
+          "points": [
+            [
+              12,
+              0
+            ],
+            [
+              1,
+              50
+            ]
+          ]
+        }
+      ],
       "hand": [
         "ゆめみごこち",
         "せのびの魔法",
-        "届いて！",
-        "メリクリで～す♪",
-        "イメトレ"
+        "スポットライト",
+        "願いの力"
       ]
     },
     {

@@ -8,6 +8,7 @@ If ranking cannot finish, keep the current selection through the same dialog.
 import re
 import time
 import unicodedata
+from collections import Counter
 from dataclasses import dataclass
 
 import numpy as np
@@ -143,6 +144,7 @@ def checkboxes(image):
 def same_view(a, b):
     return (
         abs(a.offset - b.offset) < 3
+        and a.at_top == b.at_top and a.at_bottom == b.at_bottom
         and len(a.rows) == len(b.rows)
         and all(x.id == y.id and abs(x.position - y.position) < 3 and x.selected == y.selected for x, y in zip(a.rows, b.rows))
     )
@@ -269,7 +271,14 @@ class OverflowPicker:
                     continue
                 if not any(abs(proposed - value) <= 3 for value in candidates):
                     candidates.append(proposed)
-        if len(candidates) > 1 and view.scroll_geometry and next_view.scroll_geometry:
+        # A stationary list of three identical bottles with uneven spacing
+        # can have exactly one *positive* translation (last row to first).
+        # Include zero as a competing explanation until travel rules it out.
+        stationary = (len(view.rows) == len(next_view.rows) and
+                      all(a.id == b.id and abs(a.y - b.y) <= 3 for a, b in zip(view.rows, next_view.rows)))
+        if stationary:
+            candidates.append(view.offset)
+        if view.scroll_geometry and next_view.scroll_geometry:
             start, end, top, bottom = view.scroll_geometry
             next_start, next_end, next_top, next_bottom = next_view.scroll_geometry
             length, next_length = end - start, next_end - next_start
@@ -283,7 +292,7 @@ class OverflowPicker:
                 uncertainty = 2 * scale + 3
                 candidates = [value for value in candidates
                               if abs(value - view.offset - travel) <= uncertainty]
-        if len(candidates) != 1:
+        if len(candidates) != 1 or candidates[0] <= view.offset + 3:
             raise UnclearAlignment("滚动后的实际行位移未唯一核实")
         return candidates[0]
 
@@ -476,10 +485,12 @@ class OverflowPicker:
             remaining = self.remaining(image)
         except RetryOverflow:
             remaining = None
+        scan_down = False
         for _ in range(8):
             if not remaining:
                 break
-            unchecked = [y for y, selected in checkboxes(image) if not selected]
+            ticks = checkboxes(image)
+            unchecked = [y for y, selected in ticks if not selected]
             if unchecked:
                 if self.context.tasker.stopping:
                     return False
@@ -494,13 +505,20 @@ class OverflowPicker:
                 else:
                     raise RetryOverflow("补选饮料后剩余名额未减少")
             else:
-                # Failed ranking normally leaves the list near its bottom.
-                # Scan upward only when slots really need filling.
+                # The only vacancy may be below a fully checked first page.
+                # Search back to the top, then reverse once. A repeated page
+                # cannot prove the end just because its bottles look alike.
                 self.capture()
-                if not scroll_list(self.context, (650, 500), (650, 1000)):
+                start, end = ((650, 1000), (650, 500)) if scan_down else ((650, 500), (650, 1000))
+                if not scroll_list(self.context, start, end):
                     raise RetryOverflow("补选饮料时列表未移动")
                 time.sleep(0.15)
                 image = self.capture()
+                after = checkboxes(image)
+                if len(ticks) == len(after) and all(abs(a - b) <= 3 and x == y for (a, x), (b, y) in zip(ticks, after)):
+                    if scan_down:
+                        raise RetryOverflow("补选饮料时列表未再推进")
+                    scan_down = True
         if remaining:
             raise RetryOverflow("尚有空位且未找到可补选饮料")
         for _ in range(2 - self.confirm_attempts):
@@ -516,6 +534,11 @@ class OverflowPicker:
         logger.info("饮料保留：进入上限选择页，开始核实候选")
         rows, image, _ = self.collect(require_initial=True)
         chosen = choose(rows, set(TARGET_NAMES), self.capacity)
+        # The same inventory can be represented by different copies across
+        # the two headings. Keep the existing ticks if counts already match.
+        current = [row for row in rows if row.selected]
+        if Counter(row.id for row in current) == Counter(row.id for row in chosen):
+            chosen = current
         wanted = {i for i, r in enumerate(rows) if any(r is c for c in chosen)}
         logger.info(
             "饮料保留：完整识别 "

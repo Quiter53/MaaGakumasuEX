@@ -1279,6 +1279,11 @@
     "十王星南",
     "十王星南"
   ],
+  "冰渡香名江": [
+    "Kanae Hiwatari",
+    "氷渡香名江",
+    "冰渡香名江"
+  ],
   "雨夜燕子": [
     "Tsubame Amaya",
     "雨夜燕",
@@ -1838,6 +1843,11 @@
     "Anomaly notes (Visual)",
     "アノマリーノート（ビジュアル）",
     "非凡筆記(形象)"
+  ],
+  "冰渡香名江卡片": [
+    "Kanae Hiwatari cards (Hajime only)",
+    "氷渡香名江カード（初のみ）",
+    "冰渡香名江卡片（僅限初）"
   ],
   "雨夜燕卡片": [
     "雨夜燕 card",
@@ -3978,5 +3988,30 @@
     "Used for hold selection with full-power and strong-willed professions and hot green tea.",
     "全力・強気タイプおよびホット緑茶の保留選択に使用します。",
     "用於全力、強氣職業和熱綠茶的保留選牌"
+  ],
+  "更新内置规则": [
+    "Update built-in rules",
+    "標準ルールを更新",
+    "更新內建規則"
+  ],
+  "当前职业没有可更新的内置规则": [
+    "No rule updates for this profession",
+    "このタイプで更新できる標準ルールはありません",
+    "此職業沒有可更新的內建規則"
+  ],
+  "默认只新增缺少的规则。勾选替换会覆盖同名卡的规则，保存后生效。": [
+    "Only missing rules are selected. Select Replace to overwrite a card’s rule. Save to apply.",
+    "初期選択は追加のみです。置換を選ぶと同名カードのルールを上書きします。保存すると反映されます。",
+    "預設僅新增缺少的規則。勾選取代會覆蓋同名卡的規則，儲存後生效。"
+  ],
+  "替换规则": [
+    "Replace",
+    "置換",
+    "取代規則"
+  ],
+  "新增规则": [
+    "Add",
+    "追加",
+    "新增規則"
   ]
 }

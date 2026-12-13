@@ -338,3 +338,52 @@ def test_single_title_miss_is_not_a_successful_exit():
     picker.context.run_recognition=recognize
     with patch('custom.drink_overflow.time.sleep'),pytest.raises(RetryOverflow,match='尚未退出'):
         picker.confirm(picker.image)
+
+
+@pytest.mark.parametrize('travel', [0, 2, 90])
+def test_three_uneven_identical_rows_cannot_invent_a_two_row_jump(travel):
+    # Only the last -> first match survives the two-way visibility check.
+    # Neither an unchanged thumb nor a 90 px scroll can explain a 513 px jump.
+    rows = [('vinegar', 402), ('vinegar', 650), ('vinegar', 915)]
+    before = row_view(rows, offset=200)
+    after = row_view(rows)
+    before.scroll_geometry = (100, 500, 0, 796)
+    after.scroll_geometry = (100 + travel // 2, 500 + travel // 2, 0, 796)
+    with pytest.raises(UnclearAlignment):
+        OverflowPicker.row_offset(before, after)
+
+
+def test_stationary_duplicates_with_elastic_thumb_are_not_a_new_page():
+    rows = [('vinegar', 402), ('vinegar', 650), ('vinegar', 915)]
+    before, after = row_view(rows), row_view(rows)
+    before.scroll_geometry = (210, 610, 0, 796)
+    after.scroll_geometry = (210, 590, 0, 796)
+    with pytest.raises(UnclearAlignment):
+        OverflowPicker.row_offset(before, after)
+
+
+def test_three_identical_bottles_keep_ticks_across_the_new_owned_boundary():
+    picker = CloudPicker(selected=(1, 2, 3))
+    picker.limit = 3
+    picker.data = [NS(id="vinegar", position=y, selected=i > 0) for i, y in enumerate((420, 766, 897, 1045))]
+    with patch("custom.drink_overflow.TARGET_NAMES", {"vinegar"}), patch("custom.drink_overflow.time.sleep"):
+        assert picker.run()
+    assert picker.scrolls == [True]
+    assert picker.closed and len(picker.clicks) == 1
+    assert [row.selected for row in picker.data] == [False, True, True, True]
+
+
+def test_recovery_can_reach_the_only_free_bottle_below_a_full_first_screen():
+    picker = CloudPicker(selected=(0, 1, 2, 3))
+    picker.limit = 4
+    picker.data[3].selected = False
+    def ticks(_):
+        return [(row.y, row.selected) for row in picker.stable()[1].rows if picker.offset or row.y < 870]
+    def drag(context, start, end):
+        picker.scroll(start[1] > end[1])
+        return True
+    with patch('custom.drink_overflow.checkboxes', side_effect=ticks), patch('custom.scroll.scroll_list', side_effect=drag), \
+            patch('custom.drink_overflow.time.sleep'):
+        assert picker.keep_current()
+    assert picker.closed and len(picker.clicks) == 2
+    assert len(picker.scrolls) <= 2

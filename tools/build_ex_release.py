@@ -145,6 +145,9 @@ def build(runtime,core,target,prerelease=False,pillow_wheel=None):
     shutil.copytree(repo/'agent',target/'agent',
         ignore=shutil.ignore_patterns('__pycache__','*.pyc','*.md'))
     shutil.copytree(repo/'assets',target,dirs_exist_ok=True)
+    # Updated with program data even when the updater preserves config/card_rules.json.
+    (target/'data').mkdir(exist_ok=True)
+    shutil.copy2(repo/'assets/config/card_rules.json', target/'data/card_rules.release.json')
     (target/'tools').mkdir(exist_ok=True)
     for name in POLICY_TOOLS:
         shutil.copy2(repo/'tools'/name, target/'tools'/name)
