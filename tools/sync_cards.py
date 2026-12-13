@@ -4,6 +4,7 @@ from datetime import datetime
 from collections import defaultdict
 
 preference = {
+    "冰渡香名江": {"first": "Vi", "second": "Vo"},
     "雨夜燕": {"first": "Da", "second": "Vo"},
     "藤田琴音": {"first": "Da", "second": "Vi"},
     "葛城莉莉娅": {"first": "Vi", "second": "Da"},

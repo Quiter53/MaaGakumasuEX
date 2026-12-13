@@ -1,7 +1,7 @@
 {
   "interface_version": 2,
   "name": "MaaGakumasu EX",
-  "version": "v2.3.5",
+  "version": "v2.3.7",
   "github": "https://github.com/Quiter53/MaaGakumasuEX",
   "contact": "问题反馈：https://github.com/Quiter53/MaaGakumasuEX/issues",
   "icon": "./logo.ico",
@@ -570,6 +570,18 @@
               }
             }
           }
+        },
+        {
+          "name": "冰渡香名江",
+          "label": "$冰渡香名江",
+          "pipeline_override": {
+            "WorkChooseShow": {
+              "custom_recognition": "WorkChooseIdol",
+              "custom_recognition_param": {
+                "idol": "idols/hiwatari_kanae.png"
+              }
+            }
+          }
         }
       ],
       "label": "$迷你演唱会Idol"
@@ -738,6 +750,18 @@
               "custom_recognition": "WorkChooseIdol",
               "custom_recognition_param": {
                 "idol": "idols/tsubame_amaya.png"
+              }
+            }
+          }
+        },
+        {
+          "name": "冰渡香名江",
+          "label": "$冰渡香名江",
+          "pipeline_override": {
+            "WorkChooseLive": {
+              "custom_recognition": "WorkChooseIdol",
+              "custom_recognition_param": {
+                "idol": "idols/hiwatari_kanae.png"
               }
             }
           }

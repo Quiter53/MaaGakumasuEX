@@ -137,6 +137,23 @@ class ProduceChooseIdolAuto(CustomRecognition):
         return SequenceMatcher(None, first, second).ratio() if first and second else 0.0
 
 
+@AgentServer.custom_recognition("ProduceHIFChooseIdolAuto")
+class ProduceHIFChooseIdolAuto(ProduceChooseIdolAuto):
+    """Read the main-event identity above its saved qualifier-memory panel."""
+
+    IDENTITY_LAYOUTS = (
+        ([470, 150, 230, 65], [420, 115, 285, 42]),
+        ([400, 98, 320, 64], [340, 60, 380, 45]),
+    )
+
+    def analyze(self, context, argv):
+        from custom.hif import read_hif_idol_selection
+
+        if read_hif_idol_selection(context, argv.image) is None:
+            return None
+        return super().analyze(context, argv)
+
+
 @AgentServer.custom_recognition("ProduceShowStart")
 class ProduceShowStart(CustomRecognition):
     """

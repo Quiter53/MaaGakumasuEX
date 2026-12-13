@@ -218,6 +218,48 @@ public sealed class CardRulesViewModel : ObservableObject, IDisposable
     }
     private string Revision() => File.Exists(ConfigPath)?Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(ConfigPath))):"missing";
     public void Mark() { Dirty=true;Status="有未保存修改"; }
+    public List<(PlayCardRule Rule, bool Replace)> AvailableRuleUpdates()
+    {
+        var path = Path.Combine(_root, "data", "card_rules.release.json");
+        var defaults = PlayCardPolicy.Read(File.ReadAllText(path));
+        PlayCardPolicy.Validate(defaults, Cards);
+        var source = defaults.Presets.FirstOrDefault(p => p.Builtin && p.Career == Preset.Career);
+        var changes = new List<(PlayCardRule, bool)>();
+        if (source == null) return changes;
+        var current = Preset.Rules.ToDictionary(r => PlayCardPolicy.Key(r.Card));
+        foreach (var rule in source.Rules)
+        {
+            var replace = current.TryGetValue(PlayCardPolicy.Key(rule.Card), out var old);
+            if (old != null)
+            {
+                rule.Id = old.Id;
+                if (JToken.DeepEquals(JToken.FromObject(old), JToken.FromObject(rule))) continue;
+            }
+            else rule.Id = Guid.NewGuid().ToString("N");
+            changes.Add((rule, replace));
+        }
+        return changes;
+    }
+
+    public void ApplyRuleUpdates(string presetId, List<PlayCardRule> selected)
+    {
+        if (Preset.Id != presetId) throw new InvalidDataException("当前预设已切换，请重新导入");
+        if (selected.Count == 0) return;
+        var draft = PlayCardPolicy.Clone(Document);
+        var rules = draft.Presets.Single(p => p.Id == presetId).Rules;
+        foreach (var rule in selected)
+        {
+            var index = rules.FindIndex(r => PlayCardPolicy.Key(r.Card) == PlayCardPolicy.Key(rule.Card));
+            if (index < 0) rules.Add(rule);
+            else rules[index] = rule;
+        }
+        PlayCardPolicy.Validate(draft, Cards);
+        Preset.Rules = rules;
+        SelectedId = selected[0].Id;
+        Mark();
+        Status = "已导入草稿 · 保存后生效";
+    }
+
     public string ExportShare() => PlayCardProfessionShare.Export(Preset, Cards);
     public void ImportShare(string text)
     {

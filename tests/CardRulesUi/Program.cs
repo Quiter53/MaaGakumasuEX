@@ -89,6 +89,28 @@ internal class Program
         }
         using var vm=new CardRulesViewModel(Root);Check(vm.Loaded,vm.Status);Check(vm.Cards.Count==456,"456 cards loaded including conversion additions");
         Check(vm.Document.Presets.Count==6&&vm.Preset.Name=="干劲","six builtin presets");
+        using (var upgrade = new CardRulesViewModel(Root))
+        {
+            var path = Path.Combine(Root, "data", "card_rules.release.json");
+            // The headless source fixture is laid out like a portable package.
+            if (!File.Exists(path)) File.Copy(Path.Combine("assets", "config", "card_rules.json"), path);
+            upgrade.SwitchPreset("career-1");
+            upgrade.Preset.Rules.Clear();
+            var changes = upgrade.AvailableRuleUpdates();
+            Check(changes.Count == 6 && changes.All(c => !c.Replace), "six missing focus rules offered");
+            upgrade.ApplyRuleUpdates("career-1", changes.Select(c => c.Rule).ToList());
+            Check(upgrade.Dirty && upgrade.AvailableRuleUpdates().Count == 0, "optional rules imported into draft only once");
+            var first = upgrade.Preset.Rules[0];
+            first.Enabled = false;
+            upgrade.Preset.Rules.RemoveAt(1);
+            changes = upgrade.AvailableRuleUpdates();
+            Check(changes.Count == 2 && changes.Count(c => c.Replace) == 1, "existing and missing rules distinguished");
+            upgrade.ApplyRuleUpdates("career-1", changes.Where(c => !c.Replace).Select(c => c.Rule).ToList());
+            Check(!upgrade.Preset.Rules[0].Enabled && upgrade.Preset.Rules.Count == 6, "default merge retains disabled custom rule");
+            upgrade.ApplyRuleUpdates("career-1", upgrade.AvailableRuleUpdates().Select(c => c.Rule).ToList());
+            Check(upgrade.Preset.Rules[0].Id == first.Id && upgrade.Preset.Rules[0].Enabled, "explicit replacement keeps rule id");
+            Check(!File.Exists(upgrade.ConfigPath), "update preview and import do not write settings");
+        }
         var baseline=PlayCardPolicy.Clone(vm.Document);
         var rule=vm.Selected!;var initialMax=rule.Max;var initialRuleCount=vm.Preset.Rules.Count;Check(rule.Card=="届いて！"&&rule.Max<=2,"Japanese default rule");
         Check(!rule.SingleCopy,"existing rules default single copy off");

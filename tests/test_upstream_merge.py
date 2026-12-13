@@ -89,6 +89,8 @@ class UpstreamMergeTest(unittest.TestCase):
         def recognize(node, image, pipeline_override=None):
             if node == "ProduceRecognitionCards":
                 return SimpleNamespace(hit=True, all_results=results)
+            if node == "ProduceRecognitionSkipRound":
+                return SimpleNamespace(hit=True)
             return None
         context.run_recognition.side_effect = recognize
         action = ProduceCardsAuto()

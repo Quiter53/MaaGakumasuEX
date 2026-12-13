@@ -9,7 +9,6 @@ from ..produce.shop import (
     ProduceHIFIntervalShoppingAuto,
 )
 from ..produce.battle import ProduceCardsAuto
-from ..produce.support import ProduceChooseRentalSupportAuto
 from ..produce.events import ProduceChooseEventAuto, ProduceChooseEventBase, ProduceChooseNIAEventAuto
 from ..produce.options import (
     ProduceKeepDrinkAuto,
@@ -23,6 +22,8 @@ from ..produce.options import (
     ProduceHIFChooseSupplyAuto,
 )
 from ..produce.rewards import ProduceHIFChangeAuto, ProduceChooseRewardAuto, ProduceHIFChangeSourceAuto, ProduceChooseStrengthenAuto
+from ..produce.support import ProduceChooseRentalSupportAuto
+from ..produce.hif_idol import ProduceHIFFilterIdolAuto
 from ..produce.lifecycle import (
     ProduceSkipShowAuto,
     ProduceHIFFailedAuto,
@@ -32,6 +33,7 @@ from ..produce.lifecycle import (
 )
 
 __all__ = [
+    "ProduceHIFFilterIdolAuto",
     "ProduceChooseRentalSupportAuto",
     "ProduceLoadCardLists",
     "ProduceResetRewardCounts",

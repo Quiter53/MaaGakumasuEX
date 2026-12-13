@@ -1,4 +1,34 @@
 {
+  "ProduceHIFSelectionComplete": {
+    "recognition": {
+      "type": "Custom",
+      "param": { "custom_recognition": "ProduceHIFSelectionComplete" }
+    },
+    "action": { "type": "Click", "param": {} },
+    "post_delay": 1000,
+    "next": [
+      "[JumpBack]ProduceDisconnectError",
+      "[JumpBack]ProduceDisconnectTitle",
+      "[JumpBack]ProduceDisconnectHome",
+      "ProduceHIFSelectionHomeConfirm",
+      "ProduceBackHome"
+    ],
+    "focus": { "Node.Recognition.Succeeded": "HIF 选拔完成，返回主页" }
+  },
+  "ProduceHIFSelectionHomeConfirm": {
+    "recognition": {
+      "type": "Custom",
+      "param": { "custom_recognition": "ProduceHIFSelectionHomeConfirm" }
+    },
+    "action": { "type": "Click", "param": {} },
+    "post_delay": 1000,
+    "next": [
+      "[JumpBack]ProduceDisconnectError",
+      "[JumpBack]ProduceDisconnectTitle",
+      "[JumpBack]ProduceDisconnectHome",
+      "ProduceBackHome"
+    ]
+  },
   "ProduceHIFCustomizationPolicy": {
     "enabled": false,
     "recognition": {
@@ -86,6 +116,7 @@
       "[JumpBack]ProduceCloseCardDetail",
       "[JumpBack]ProduceCancelRewardRemoveDialog",
       "[JumpBack]ProduceCancelRewardSelection",
+      "[JumpBack]ProduceHIFSelectedCardRewardFlag",
       "[JumpBack]ProduceChooseGetFlag",
       "[JumpBack]ProduceChooseStrengthenFlag",
       "[JumpBack]ProduceHIFDeleteFlag",
@@ -105,6 +136,65 @@
       "[JumpBack]ProduceHIFLessonRecoveryFlag",
       "[JumpBack]Click_1"
     ]
+  },
+  "ProduceHIFChooseIdolFlag": {
+    "recognition": {
+      "type": "Custom",
+      "param": {
+        "custom_recognition": "ProduceHIFIdolSelection"
+      }
+    },
+    "action": {
+      "type": "DoNothing",
+      "param": {}
+    },
+    "next": [
+      "[JumpBack]ProduceDisconnectError",
+      "[JumpBack]ProduceDisconnectTitle",
+      "[JumpBack]ProduceDisconnectHome",
+      "ProduceHIFChooseIdol",
+      "[JumpBack]ProduceHIFChooseNextIdol"
+    ]
+  },
+  "ProduceHIFChooseIdol": {
+    "recognition": {
+      "type": "Custom",
+      "param": {
+        "custom_recognition": "ProduceHIFChooseIdolAuto",
+        "custom_recognition_param": {
+          "idol_name": "",
+          "song_name": ""
+        }
+      }
+    },
+    "action": {
+      "type": "Click",
+      "param": {
+        "target": [256, 1060, 200, 64]
+      }
+    },
+    "post_wait_freezes": 200,
+    "next": [
+      "[JumpBack]ProduceDisconnectError",
+      "[JumpBack]ProduceDisconnectTitle",
+      "[JumpBack]ProduceDisconnectHome",
+      "ProduceHIFBeginFlag"
+    ]
+  },
+  "ProduceHIFChooseNextIdol": {
+    "recognition": {
+      "type": "Custom",
+      "param": {
+        "custom_recognition": "ProduceHIFIdolSelection"
+      }
+    },
+    "action": {
+      "type": "Click",
+      "param": {
+        "target": [322, 804, 118, 186]
+      }
+    },
+    "post_wait_freezes": 200
   },
   "ProduceHIFBeginFlag": {
     "recognition": {
@@ -152,6 +242,19 @@
       }
     },
     "post_delay": 0
+  },
+  "ProduceHIFSelectedCardRewardFlag": {
+    "recognition": {
+      "type": "Custom",
+      "param": {
+        "custom_recognition": "ProduceHIFSelectedCardReward"
+      }
+    },
+    "action": {
+      "type": "DoNothing",
+      "param": {}
+    },
+    "next": ["ProduceChooseRewardStrategy"]
   },
   "ProduceHIFSupplyReceiptFlag": {
     "recognition": {
@@ -295,6 +398,12 @@
     "post_delay": 400,
     "post_wait_freezes": 0,
     "on_error": ["ProduceActionYield"]
+  },
+  "ProduceHIFChangeRewardHeader": {
+    "recognition": {
+      "type": "OCR",
+      "param": {"roi": [70, 270, 590, 130], "expected": ["チェンジ.*獲得.*スキルカード.*選"]}
+    }
   },
   "ProduceHIFChangeFlag": {
     "recognition": {

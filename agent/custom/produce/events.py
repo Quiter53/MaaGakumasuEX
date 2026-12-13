@@ -9,6 +9,7 @@ from custom.cultivation_hud import read_schedule_health, read_points
 from maa.context import Context
 from maa.custom_action import CustomAction
 from maa.agent.agent_server import AgentServer
+from custom import hif_selection_route
 
 
 class ProduceChooseEventBase(CustomAction):
@@ -60,6 +61,10 @@ class ProduceChooseEventBase(CustomAction):
         logger.info(f"第一属性: {self.first}, 第二属性: {self.second}")
 
         image = self._get_screenshot(context)
+
+        routed = hif_selection_route.schedule(context, image)
+        if routed is not None:
+            return routed
 
         suggestion = ""
         if context.get_node_data("ProduceSuggestion").get("enabled", True):

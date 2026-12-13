@@ -11,12 +11,36 @@ from custom.dialog_safety import connection_dialog
 from . import shared
 
 
+def _kanae_unavailable(context):
+    """Kanae only has 初. Ignore a saved idol when the task skips selection."""
+    from custom.hif import _next_targets
+    from custom.params import action_params
+
+    idol = context.get_node_data("ProduceChooseIdol") or {}
+    params = idol.get("recognition", {}).get("param", {})
+    if action_params(params.get("custom_recognition_param")).get("idol_name") not in ("氷渡香名江", "冰渡香名江"):
+        return False
+    difficulty = context.get_node_data("ProduceChooseDifficulty") or {}
+    if "ProduceChooseIdolNext" in _next_targets(difficulty.get("next")):
+        return False
+    if (context.get_node_data("ProduceSkipPreparation") or {}).get("enabled"):
+        return False
+    scenario = context.get_node_data("ProduceChooseScenario") or {}
+    templates = scenario.get("recognition", {}).get("param", {}).get("template", [])
+    return any(template in templates for template in ("produce/produce_mainpage_nia.png", "produce/produce_mainpage_hif.png"))
+
+
 @AgentServer.custom_action("ProduceLoadCardLists")
 class ProduceLoadCardLists(CustomAction):
     """Print one deterministic list summary when a Produce task starts."""
 
     def run(self, context: Context, argv: CustomAction.RunArg) -> bool:
         from custom.produce.memory.modes import initialize
+
+        if _kanae_unavailable(context):
+            logger.error("冰渡香名江目前仅可在「初」培育。请选择「初」或更换偶像。")
+            context.tasker.post_stop()
+            return False
 
         try:
             initialize(context)

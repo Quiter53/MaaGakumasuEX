@@ -257,6 +257,10 @@ class OwnedDrinkTest(unittest.TestCase):
         discard,take,skip=self.reward([self.reward_state("429282","235611","679991","767772",full=True)])
         discard.assert_not_called(); take.assert_not_called(); skip.assert_called_once()
 
+    def test_three_slot_full_target_inventory_never_probes_phantom_fourth_slot(self):
+        discard,take,skip=self.reward([self.reward_state("429282","235611","679991",full=True)])
+        discard.assert_not_called(); take.assert_not_called(); skip.assert_called_once()
+
     def test_existing_two_duplicates_are_preserved_when_receiving_third(self):
         discard,take,skip=self.reward([self.reward_state("429282","235611","429282")])
         discard.assert_not_called()
@@ -294,6 +298,20 @@ class OwnedDrinkTest(unittest.TestCase):
             self.assertFalse(ProduceChooseRewardAuto._delete_owned_drink(ctx,0,expected_name="初星ホエイプロテイン"))
         throw.assert_not_called(); ctx.tasker.controller.post_click.assert_called_once_with(65,1200)
 
+    def test_three_slot_full_reward_discard_receipt_uses_actual_three_to_two(self):
+        ctx=context(); action=ProduceChooseRewardAuto
+        ctx.run_recognition.return_value=SimpleNamespace(hit=True)
+        invoice={"name":"初星ホエイプロテイン","yes":[488,1138,66,37],"no":[191,1139,92,35]}
+        with patch("time.sleep"), \
+             patch("custom.produce.shared._detect_disconnect_screen",return_value=False), \
+             patch.object(action,"_reward_inventory_count",side_effect=[3,2,2]) as count, \
+             patch("custom.shop.owned_detail_title",side_effect=["初星ホエイプロテイン","初星ホエイプロテイン",None,None]), \
+             patch("custom.shop.owned_throw_box",return_value=[570,920,67,29]), \
+             patch("custom.shop.read_discard_confirmation",return_value=invoice), \
+             patch.object(action,"_is_drink_reward",return_value=True):
+            self.assertTrue(action._delete_owned_drink(ctx,0,expected_name="初星ホエイプロテイン"))
+        self.assertEqual(3,count.call_count)
+
     def test_shop_discard_confirms_two_frames_then_three_remaining_slots(self):
         ctx=context(); action=ProduceShoppingAuto()
         action._owned_drinks=owned("429282","429282","767772","235611")
@@ -303,7 +321,7 @@ class OwnedDrinkTest(unittest.TestCase):
              patch("custom.produce.shared._detect_disconnect_screen",return_value=False), \
              patch("custom.shop.owned_throw_box",return_value=[570,920,67,29]), \
              patch("custom.shop.read_discard_confirmation",side_effect=[invoice,moved,None,None]), \
-             patch("custom.shop.shop_occupied",return_value={0,1,2}):
+             patch("custom.shop.shop_occupied",side_effect=[{0,1,2,3},{0,1,2},{0,1,2}]):
             self.assertTrue(action._make_drink_space(ctx,"679991"))
         self.assertIsNone(action._owned_drinks)
         self.assertEqual([(65,1200),(603,934),(522,1157)],[c.args for c in ctx.tasker.controller.post_click.call_args_list])
@@ -314,6 +332,7 @@ class OwnedDrinkTest(unittest.TestCase):
         with patch("time.sleep"), \
              patch("custom.produce.shared._detect_disconnect_screen",return_value=False), \
              patch("custom.shop.owned_throw_box",return_value=[570,920,67,29]), \
+             patch("custom.shop.shop_occupied",return_value={0,1,2,3}), \
              patch("custom.shop.read_discard_confirmation",return_value=None):
             self.assertFalse(action._make_drink_space(ctx,"679991"))
         self.assertTrue(action._inventory_read_failed)

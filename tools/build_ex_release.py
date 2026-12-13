@@ -124,6 +124,11 @@ def build(runtime,core,target,prerelease=False):
     shutil.copytree(repo/'agent',target/'agent',
         ignore=shutil.ignore_patterns('__pycache__','*.pyc','*.md'))
     shutil.copytree(repo/'assets',target,dirs_exist_ok=True)
+    # Updated with program data even when the updater preserves config/card_rules.json.
+    (target/'data').mkdir(exist_ok=True)
+    shutil.copy2(repo/'assets/config/card_rules.json', target/'data/card_rules.release.json')
+    (target/'tools').mkdir(exist_ok=True)
+    shutil.copy2(repo/'tools/hif_selection_route.example.json', target/'tools/hif_selection_route.example.json')
     # Replace the original dependency instead of shadowing it at the root.
     shutil.copy2(core,target/'libs/MFAAvalonia.Core.dll')
     sync_managed_dependencies(runtime, core, target)

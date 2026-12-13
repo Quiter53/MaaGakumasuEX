@@ -26,6 +26,21 @@ class HIFStartTest(unittest.TestCase):
         context.run_recognition.side_effect = [result("開始確認"), result(box=(265, 650, 200, 35))]
         self.assertIsNone(read_hif_start(context, None))
 
+    def test_qualifier_continuation_button_starts_main_event_only_as_exact_title(self):
+        context = Mock()
+        context.run_recognition.side_effect = [result("開始確認"), result("H.I.F本戦へ")]
+        self.assertEqual([265, 1060, 200, 35], read_hif_start(context, None))
+        context.run_recognition.side_effect = [result("開始確認"), result("H.I.F本戦への説明")]
+        self.assertIsNone(read_hif_start(context, None))
+
+    def test_qualifier_end_routes_through_home_and_existing_count_limit(self):
+        base = json.loads((ROOT / 'assets/resource/base/pipeline/Produce.json').read_text('utf-8'))
+        hif = json.loads((ROOT / 'assets/resource/base/pipeline/ProduceHIF.json').read_text('utf-8'))
+        for name in ('ProduceLoop', 'ProduceEntry', 'ProduceFinished'):
+            self.assertIn('ProduceHIFSelectionComplete', base[name]['next'])
+        self.assertEqual('ProduceBackHome', hif['ProduceHIFSelectionComplete']['next'][-1])
+        self.assertEqual(['ProduceLoop', 'ProduceComplete'], base['ProduceBackHome']['next'][-2:])
+
     def test_hif_routes_survive_skip_idol_and_preserve_item_settings(self):
         nodes = {
             "ProduceEntryFlag": {"next": "ProduceEntryHIF"},
@@ -61,8 +76,45 @@ class HIFStartTest(unittest.TestCase):
         context.get_node_data.side_effect = lambda name: nodes.get(name, {})
         self.assertTrue(configure_hif_start_routes(context))
         updates = context.override_pipeline.call_args.args[0]
-        self.assertEqual(["[JumpBack]ProduceDisconnectError", "ProduceHIFBeginFlag", "ProduceHIFResumeFlag", "ProduceHomeFlag"],
+        self.assertEqual(["[JumpBack]ProduceDisconnectError", "ProduceHIFBeginFlag", "ProduceHIFResumeFlag",
+                          "ProduceHIFChooseIdolFlag", "ProduceHomeFlag"],
                          updates["ProduceLoop"]["next"])
+
+    def test_hif_uses_saved_memory_selection_and_copies_the_requested_identity(self):
+        identity = {"idol_name": "篠澤広", "song_name": "みちなるひろがる"}
+        nodes = {
+            "ProduceEntryFlag": {"next": "ProduceEntryHIF"},
+            "ProduceChooseDifficulty": {"next": ["ProduceLackAP", "ProduceChooseIdolFlag"]},
+            "ProduceChooseIdol": {"recognition": {"param": {"custom_recognition_param": identity}}},
+        }
+        context = Mock()
+        context.get_node_data.side_effect = lambda name: nodes.get(name, {})
+        self.assertTrue(configure_hif_start_routes(context))
+        updates = context.override_pipeline.call_args.args[0]
+        self.assertEqual(["ProduceHIFBeginFlag", "ProduceLackAP", "ProduceHIFChooseIdolFlag"],
+                         updates["ProduceChooseDifficulty"]["next"])
+        self.assertEqual(identity, updates["ProduceHIFChooseIdol"]["recognition"]["param"]["custom_recognition_param"])
+        self.assertEqual(["ProduceHIFChooseIdol", "[JumpBack]ProduceHIFChooseNextIdol"],
+                         updates["ProduceHIFChooseIdolFlag"]["next"][-2:])
+        self.assertNotIn("ProduceChooseIdol", updates)
+        self.assertNotIn("ProduceChooseIdolFlag", updates)
+
+    def test_skip_idol_does_not_search_for_the_configured_card(self):
+        nodes = {"ProduceEntryFlag": {"next": "ProduceEntryHIF"},
+                 "ProduceChooseDifficulty": {"next": ["ProduceLackAP", "ProduceChooseIdolNext"]}}
+        context = Mock()
+        context.get_node_data.side_effect = lambda name: nodes.get(name, {})
+        configure_hif_start_routes(context)
+        updates = context.override_pipeline.call_args.args[0]
+        self.assertEqual("ProduceChooseIdolNext", updates["ProduceHIFChooseIdolFlag"]["next"][-1])
+        self.assertNotIn("ProduceHIFChooseIdol", updates["ProduceHIFChooseIdolFlag"]["next"])
+
+    def test_hif_target_starts_confirmation_and_carousel_requires_the_same_page(self):
+        data = json.loads((ROOT / "assets/resource/base/pipeline/ProduceHIF.json").read_text(encoding="utf-8"))
+        self.assertEqual("ProduceHIFBeginFlag", data["ProduceHIFChooseIdol"]["next"][-1])
+        self.assertEqual("ProduceHIFIdolSelection",
+                         data["ProduceHIFChooseNextIdol"]["recognition"]["param"]["custom_recognition"])
+        self.assertNotIn("ProduceChooseSupport", data["ProduceHIFChooseIdol"]["next"])
 
     def test_active_entry_cannot_reenter_preparation_on_a_stale_frame(self):
         data = json.loads((ROOT / "assets/resource/base/pipeline/ProduceHIF.json").read_text(encoding="utf-8"))

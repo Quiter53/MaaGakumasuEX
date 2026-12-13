@@ -186,9 +186,14 @@ internal static class Shots
         Check(idolOption != null && grid != null, "produce task shows the idol avatar grid");
         if (idolOption != null && grid != null)
         {
-            var target = (idolOption.Index ?? 0) == 1 ? 2 : 1;
+            var kanae = grid.Items.OfType<MFAAvalonia.Extensions.MaaFW.MaaInterface.MaaInterfaceOptionCase>()
+                .SingleOrDefault(c => c.Name is "氷渡香名江" or "冰渡香名江");
+            Check(kanae != null, "Kanae is available in the idol grid");
+            if (kanae == null) return false;
+            var target = grid.Items.IndexOf(kanae);
             var tile = grid.ContainerFromIndex(target)!;
             tile.BringIntoView(); Program.Pump(300);
+            Check(tile.GetVisualDescendants().OfType<Image>().Any(image => image.Source != null), "Kanae avatar loaded");
             Click(tile);
             var selectedCase = (MFAAvalonia.Extensions.MaaFW.MaaInterface.MaaInterfaceOptionCase)grid.Items[target]!;
             Check(idolOption.Index == target, $"clicking an idol tile selects case {target} ({selectedCase.Name})");

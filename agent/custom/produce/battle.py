@@ -92,6 +92,8 @@ class ProduceCardsAuto(CustomAction):
 
     def _play_candidate(self, context, image, candidates, detection=None):
         selected = self._choose_card(context, image, candidates, detection=detection)
+        if context.tasker.stopping:
+            return False
         if selected is not None:
             self._held_hand_check = None
             return self._play_a_card(context, selected["box"])
@@ -231,6 +233,15 @@ class ProduceCardsAuto(CustomAction):
                 ProduceShoppingAuto._reset_visit(context)
                 shop_visit_closed = True
 
+            # A follow-up enhancement can begin after the first post-play
+            # stable hand. Health is still visible, but SKIP disappears until
+            # its animation finishes. Recheck readiness on this decision frame.
+            ready = context.run_recognition("ProduceRecognitionSkipRound", image)
+            if not (ready and ready.hit):
+                if not self._wait_until_playable(context, require_hand_stable=True):
+                    return not self._drink_error
+                continue
+
             if self._drink_step(context, image):
                 if self._drink_error:
                     return False
@@ -243,6 +254,10 @@ class ProduceCardsAuto(CustomAction):
             reco_detail = context.run_recognition("ProduceRecognitionCards", image)
             detection = CardDetection.from_result(context, image, reco_detail)
             if reco_detail and reco_detail.hit:
+                if self._cards_in_flight(reco_detail.all_results or []):
+                    if not self._wait_until_playable(context, require_hand_stable=True):
+                        return not self._drink_error
+                    continue
                 # Filter all classes before counting, including unusable detections.
                 self._identity_boxes = hand_boxes(reco_detail.all_results or [])
                 results = [result for result in (reco_detail.all_results or []) if self.CARD_Y_MIN <= result.box[1] <= self.CARD_Y_MAX]
@@ -285,10 +300,7 @@ class ProduceCardsAuto(CustomAction):
                     ]
                     shared._save_card_diagnostic(image, "no-playable", diagnostic)
                     logger.warning("连续三帧确认无可用牌，执行跳过回合")
-                    self._drinks.opening = False
-                    context.run_task("ProduceRecognitionSkipRound")
-                    self._wait_until_playable(context)
-                    self.start_time = time.time()
+                    self._skip_held_round(context)
                     unusable_confirmations = 0
                 else:
                     unusable_confirmations = 0
@@ -307,10 +319,7 @@ class ProduceCardsAuto(CustomAction):
                         continue
                     shared._save_card_diagnostic(image, "no-cards", [])
                     logger.info("连续三帧确认无手牌")
-                    self._drinks.opening = False
-                    context.run_task("ProduceRecognitionSkipRound")
-                    self._wait_until_playable(context)
-                    self.start_time = time.time()
+                    self._skip_held_round(context)
                     no_cards_confirmations = 0
                 else:
                     # An animation frame can make both recognizers miss.  It is
@@ -1132,6 +1141,17 @@ class ProduceCardsAuto(CustomAction):
         #     return True
         return False
 
+    @staticmethod
+    def _cards_in_flight(rows):
+        return any(
+            row.label in ("cards", "suggestions", "useless")
+            and float(row.score) >= 0.5
+            and 120 <= row.box[2] <= 260
+            and 180 <= row.box[3] <= 350
+            and 300 <= row.box[1] < 740
+            for row in rows
+        )
+
     def _wait_until_playable(self, context: Context, confirmation_count=1, *, require_hand_stable=False):
         """
         等待直到处于可出牌状态
@@ -1232,14 +1252,7 @@ class ProduceCardsAuto(CustomAction):
                     detail = context.run_recognition("ProduceRecognitionCards", image)
                     rows = list(detail.all_results or []) if detail and detail.hit else []
                     boxes = hand_boxes(rows)
-                    flying = any(
-                        row.label in ("cards", "suggestions", "useless")
-                        and float(row.score) >= 0.5
-                        and 120 <= row.box[2] <= 260
-                        and 180 <= row.box[3] <= 350
-                        and 300 <= row.box[1] < 740
-                        for row in rows
-                    )
+                    flying = self._cards_in_flight(rows)
                     selected = CardNameReader._panel_title_roi(image) is not None
                     empty = (
                         not boxes

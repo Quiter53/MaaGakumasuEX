@@ -223,7 +223,9 @@ public sealed partial class CardRulesView : UserControl
         export.Click += async (_, _) => await ExportProfession();
         var hold = new MenuItem { Header = ExText.T("保留选牌与连携") };
         hold.Click += (_, _) => OpenPresetBattle();
-        var items = new List<object> { import, export, hold };
+        var update = new MenuItem { Header = ExText.T("更新内置规则") };
+        update.Click += (_, _) => OpenRuleUpdates();
+        var items = new List<object> { update, import, export, hold };
         if (!custom) { _managePreset.ContextMenu = new ContextMenu { ItemsSource = items }; return; }
         var rename = new MenuItem { Header = ExText.T("重命名预设") };
         rename.Click += (_, _) => OpenPresetEditor(false);
@@ -235,6 +237,47 @@ public sealed partial class CardRulesView : UserControl
         }, true);
         items.Add(new Separator()); items.Add(rename); items.Add(delete);
         _managePreset.ContextMenu = new ContextMenu { ItemsSource = items };
+    }
+
+    private void OpenRuleUpdates()
+    {
+        try
+        {
+            var presetId = Model.Preset.Id;
+            var updates = Model.AvailableRuleUpdates();
+            if (updates.Count == 0)
+            {
+                LiquidModal.Notice(this, "更新内置规则", "当前职业没有可更新的内置规则");
+                return;
+            }
+            LiquidModal? modal = null;
+            var body = new StackPanel { Spacing = 10 };
+            body.Children.Add(Text("默认只新增缺少的规则。勾选替换会覆盖同名卡的规则，保存后生效。", 12, false, "lg-sub"));
+            var choices = new List<(CheckBox Box, PlayCardRule Rule)>();
+            var rows = new StackPanel { Spacing = 4 };
+            foreach (var (rule, replace) in updates)
+            {
+                var label = ExText.T(replace ? "替换规则" : "新增规则") + "  ·  " + rule.Card;
+                var box = new CheckBox { Content = label, IsChecked = !replace };
+                choices.Add((box, rule));
+                rows.Children.Add(box);
+            }
+            body.Children.Add(new ScrollViewer { Content = rows, MaxHeight = 310 });
+            var apply = Btn("导入到草稿", () =>
+            {
+                try
+                {
+                    Model.ApplyRuleUpdates(presetId, choices.Where(c => c.Box.IsChecked == true).Select(c => c.Rule).ToList());
+                    modal?.Close();
+                    _listItems.Clear(); RenderList(); RenderDetail(true); UpdateHand(); UpdateStatus();
+                }
+                catch (Exception ex) { LiquidModal.Notice(this, "导入失败", ex.Message); }
+            }, "lg-primary");
+            var cancel = Btn("取消", () => modal?.RequestCancel());
+            var footer = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { cancel, apply } };
+            modal = LiquidModal.Show(this, LiquidModal.Layout("更新内置规则", Model.Preset.ToString(), body, footer, () => modal?.RequestCancel()), 480);
+        }
+        catch (Exception ex) { LiquidModal.Notice(this, "导入失败", ex.Message); }
     }
 
     private void OpenNewPreset() => OpenPresetEditor(true);

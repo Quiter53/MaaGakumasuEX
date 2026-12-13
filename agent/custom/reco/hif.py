@@ -36,6 +36,35 @@ class ProduceHIFStart(CustomRecognition):
         return CustomRecognition.AnalyzeResult(box=box, detail={"stage": "start_confirmation"}) if box else None
 
 
+@AgentServer.custom_recognition("ProduceHIFIdolSelection")
+class ProduceHIFIdolSelection(CustomRecognition):
+    def analyze(self, context, argv):
+        from ..hif import read_hif_idol_selection
+
+        box = read_hif_idol_selection(context, argv.image)
+        return CustomRecognition.AnalyzeResult(box=box, detail={"stage": "hif_idol_selection"}) if box else None
+
+
+@AgentServer.custom_recognition("ProduceHIFSelectionComplete")
+class ProduceHIFSelectionComplete(CustomRecognition):
+    def analyze(self, context, argv):
+        from ..hif import read_hif_qualifier_result
+        from ..hif_selection_route import qualifier_task
+
+        box = read_hif_qualifier_result(context, argv.image) if qualifier_task(context) else None
+        return CustomRecognition.AnalyzeResult(box=box, detail={"stage": "qualifier_complete"}) if box else None
+
+
+@AgentServer.custom_recognition("ProduceHIFSelectionHomeConfirm")
+class ProduceHIFSelectionHomeConfirm(CustomRecognition):
+    def analyze(self, context, argv):
+        from ..hif import read_hif_qualifier_home_dialog
+        from ..hif_selection_route import qualifier_task
+
+        box = read_hif_qualifier_home_dialog(context, argv.image) if qualifier_task(context) else None
+        return CustomRecognition.AnalyzeResult(box=box, detail={"stage": "qualifier_return_home"}) if box else None
+
+
 @AgentServer.custom_recognition("ProduceHIFChoices")
 class ProduceHIFChoices(CustomRecognition):
     def analyze(self, context, argv):
@@ -87,6 +116,15 @@ class ProduceHIFSupplyReceipt(CustomRecognition):
 
         box = read_hif_supply_receipt(context, argv.image)
         return CustomRecognition.AnalyzeResult(box=box, detail={"stage": "supply_receipt"}) if box else None
+
+
+@AgentServer.custom_recognition("ProduceHIFSelectedCardReward")
+class ProduceHIFSelectedCardReward(CustomRecognition):
+    def analyze(self, context, argv):
+        from ..hif import read_hif_selected_card_reward
+
+        box = read_hif_selected_card_reward(context, argv.image)
+        return CustomRecognition.AnalyzeResult(box=box, detail={"stage": "selected_card_reward"}) if box else None
 
 
 @AgentServer.custom_recognition("ProduceHIFCustomization")

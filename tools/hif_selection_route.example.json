@@ -1,0 +1,17 @@
+{
+	"version": 1,
+	"enabled": false,
+	"profile": "hiro125-good-impression-da4",
+	"lesson_attributes": ["Da", "Vo", "Vi"],
+	"class_attributes": {"3": "Vo", "6": "Vi", "10": "Vo", "17": "Vi"},
+	"class_effects": {"3": "好印象", "6": "好印象", "10": "やる気", "17": "好印象"},
+	"outing_option": 1,
+	"swap_guidance_if_missing": true,
+	"guidance_targets": ["きらきら紙吹雪"],
+	"days": ["supply", "lesson", "class", "lesson", "outing", "class", "exam", "supply", "lesson", "class", "lesson", "guidance", "exam", "supply", "lesson", "supply", "class", "lesson", "shop", "exam"],
+	"items": {
+		"pouch": ["ポーチ（黄）"],
+		"mascot": ["ロボ", "もじゃ"],
+		"decoration": ["花", "羽"]
+	}
+}

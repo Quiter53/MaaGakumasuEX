@@ -205,9 +205,9 @@ def refresh_is_affordable(points, cost, reserve=75):
     return points is not None and cost is not None and cost > 0 and points >= cost + reserve
 
 
-def choose_discard(owned, wanted_id, *, non_target_only=False):
+def choose_discard(owned, wanted_id, *, non_target_only=False, capacity=4):
     """Unknown titles are protected; only replace a verified non-target/duplicate."""
-    if len(owned) != 4 or any(not item.get("verified") for item in owned.values()):
+    if capacity not in (3, 4) or len(owned) != capacity or any(not item.get("verified") for item in owned.values()):
         return None
     non_targets = [slot for slot, item in owned.items() if item.get("id") is None]
     if non_targets:
@@ -220,11 +220,12 @@ def choose_discard(owned, wanted_id, *, non_target_only=False):
     return None
 
 
-def owned_targets_complete(owned):
+def owned_targets_complete(owned, *, capacity=4):
     return (
-        len(owned) == 4
+        capacity in (3, 4)
+        and len(owned) == capacity
         and all(item.get("verified") and item.get("id") for item in owned.values())
-        and len({item["id"] for item in owned.values()}) == 4
+        and len({item["id"] for item in owned.values()}) == capacity
     )
 
 

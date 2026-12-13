@@ -983,6 +983,7 @@ public class TaskOptionGenerator(TaskQueueViewModel viewModel, Action saveConfig
         ["篠澤広"] = "sasazawa_hiro", ["篠泽广"] = "sasazawa_hiro", ["筱泽广"] = "sasazawa_hiro",
         ["姫崎莉波"] = "himezaki_rinami", ["姬崎莉波"] = "himezaki_rinami", ["花海佑芽"] = "hanami_ume",
         ["秦谷美鈴"] = "hataya_misuzu", ["秦谷美铃"] = "hataya_misuzu", ["十王星南"] = "zyuuou_sena", ["雨夜燕"] = "tsubame_amaya",
+        ["氷渡香名江"] = "hiwatari_kanae", ["冰渡香名江"] = "hiwatari_kanae",
     };
 
     private static readonly System.Text.RegularExpressions.Regex MarkdownImage = new(@"!\[[^\]]*\]\(([^)\s]+)\)");

@@ -27,6 +27,7 @@ def test_portable_layout_and_private_settings_boundary(tmp_path, prerelease):
         path.write_text(data, encoding='utf8')
     for name in builder.RUNTIME_FILES:
         write(runtime,name)
+    write(repo, 'tools/hif_selection_route.example.json', '{"version":1,"enabled":false}')
     baseline = dependency_manifest({'MFAAvalonia.Core/1.1.0': {'runtime': {'MFAAvalonia.Core.dll': {}}}}, portable=True)
     write(runtime, 'MFAAvalonia.deps.json', json.dumps(baseline))
     for name in ('docs/private.md','AGENTS.md','README.md','CUSTOM_CHANGELOG_zh-CN.md',
@@ -53,6 +54,7 @@ def test_portable_layout_and_private_settings_boundary(tmp_path, prerelease):
         builder.build(runtime,core,target,prerelease=prerelease)
     with ZipFile(tmp_path/'portable.zip') as archive:
         names = set(archive.namelist())
+        assert archive.read('data/card_rules.release.json') == archive.read('config/card_rules.json')
         assert archive.testzip() is None
         assert not any(n.startswith(('docs/','logs/','en-US/','config/instances/')) for n in names)
         assert not {'AGENTS.md','README.md','RELEASE_NOTES.md','CUSTOM_CHANGELOG_zh-CN.md',
