@@ -110,6 +110,7 @@
       "ProduceExit",
       "[JumpBack]ProduceHIFFailedFlag",
       "ProduceGeneration",
+      "ProduceFinished",
       "ProducePhotoSelectResume",
       "ProducePhotoConfirmResume",
       "[JumpBack]ProduceHIFPreparePolicy",

@@ -22,6 +22,7 @@ SHARED_GUARDS = (
     "[JumpBack]ProduceChooseDrinkFastFlag",
     "ProduceExit",
     "ProduceGeneration",
+    "ProduceFinished",
     "ProducePhotoSelectResume",
     "ProducePhotoConfirmResume",
     "[JumpBack]ProduceCardsFlag",
@@ -55,6 +56,33 @@ class PipelineConsistencyTest(unittest.TestCase):
                 positions = [routes.index(guard) for guard in guards]
                 self.assertEqual(sorted(positions), positions)
                 self.assertEqual("[JumpBack]Click_1", routes[-1])
+
+    def test_final_evaluation_rejoins_settlement_before_generic_actions(self):
+        nodes = load_all()
+        common = nodes["ProduceLoop"][1]["next"]
+        self.assertLess(common.index("ProduceMemoryFlag"), common.index("ProduceFinished"))
+        self.assertLess(common.index("ProduceFinished"), common.index("ProduceSkipPreparation"))
+        self.assertLess(common.index("ProduceFinished"), common.index("ProduceHomeFlag"))
+        for _, entry in ENTRIES:
+            with self.subTest(entry=entry):
+                routes = nodes[entry][1]["next"]
+                self.assertIn("ProduceFinished", routes)
+                self.assertLess(routes.index("ProduceFinished"), routes.index("ProducePhotoSelectResume"))
+                self.assertLess(routes.index("ProduceFinished"), routes.index("[JumpBack]Click_1"))
+                self.assertNotIn("ProduceBackHome", routes)
+        finish = nodes["ProduceFinished"][1]
+        self.assertEqual("Click", finish["action"]["type"])
+        self.assertNotIn("target", finish["action"]["param"])
+        self.assertIn("ProduceBackHome", finish["next"])
+
+    def test_resume_counts_the_current_round_before_following_home(self):
+        nodes = load_all()
+        self.assertEqual(["ProduceLoop"], nodes["Produce"][1]["next"])
+        self.assertEqual(
+            ["[JumpBack]ProduceDisconnectError", "[JumpBack]ProduceDisconnectTitle", "[JumpBack]ProduceDisconnectHome"],
+            nodes["ProduceLoop"][1]["next"][:3],
+        )
+        self.assertEqual(["ProduceEntryFlag"], nodes["ProduceDisconnectResume"][1]["next"])
 
     def test_nia_keeps_work_options_right_after_work_flag(self):
         routes = json.loads((PIPELINE / "ProduceNIA.json").read_text(encoding="utf-8"))["ProduceEntryNIA"]["next"]

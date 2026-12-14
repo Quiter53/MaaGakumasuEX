@@ -20,6 +20,7 @@
       "ProduceExit",
       "ProduceNIAFailedFlag",
       "ProduceGeneration",
+      "ProduceFinished",
       "ProducePhotoSelectResume",
       "ProducePhotoConfirmResume",
       "[JumpBack]ProduceChooseNIAEventFlag",

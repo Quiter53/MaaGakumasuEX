@@ -10,12 +10,7 @@
                 "custom_action": "ProduceLoadCardLists"
             }
         },
-        "next": [
-            "[JumpBack]ProduceDisconnectError",
-            "[JumpBack]ProduceDisconnectTitle",
-            "[JumpBack]ProduceDisconnectHome",
-            "ProduceLoop"
-        ]
+        "next": ["ProduceLoop"]
     },
     "ProduceLoop": {
         "recognition": {
@@ -33,6 +28,7 @@
             "ProduceHIFSelectionHomeConfirm",
             "ProduceHIFSelectionComplete",
             "ProduceMemoryFlag",
+            "ProduceFinished",
             "ProducePhotoSelectResume",
             "ProducePhotoConfirmResume",
             "ProduceSkipPreparation",
@@ -794,6 +790,7 @@
             "ProduceExit",
             "ProduceFailedFlag",
             "ProduceGeneration",
+            "ProduceFinished",
             "ProducePhotoSelectResume",
             "ProducePhotoConfirmResume",
             "[JumpBack]ProduceHIFSelectionSchedule",
@@ -1646,6 +1643,7 @@
         "recognition": {
             "type": "TemplateMatch",
             "param": {
+                "roi": [0, 960, 720, 320],
                 "template": ["produce/finished.png"],
                 "threshold": 0.8
             }
