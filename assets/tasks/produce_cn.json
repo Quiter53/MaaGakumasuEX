@@ -3053,99 +3053,6 @@
       ],
       "label": "$秦谷美鈴卡片"
     },
-    "培育模式": {
-      "label": "$培育模式",
-      "type": "select",
-      "default_case": "常规培育",
-      "cases": [
-        {
-          "name": "常规培育",
-          "label": "$常规培育",
-          "option": [
-            "培育次数",
-            "再生成回忆"
-          ],
-          "pipeline_override": {
-            "ProduceMemoryPolicy": {
-              "custom_action_param": {
-                "mode": "normal",
-                "reroll": false
-              }
-            }
-          }
-        },
-        {
-          "name": "刷取卡牌回忆",
-          "label": "$刷取卡牌回忆",
-          "option": [
-            "回忆卡选择"
-          ],
-          "pipeline_override": {
-            "ProduceMemoryPolicy": {
-              "custom_action_param": {
-                "mode": "card"
-              }
-            }
-          }
-        },
-        {
-          "name": "刷取卡组",
-          "label": "$刷取卡组",
-          "option": [
-            "卡组选择"
-          ],
-          "pipeline_override": {
-            "ProduceMemoryPolicy": {
-              "custom_action_param": {
-                "mode": "deck"
-              }
-            }
-          }
-        }
-      ]
-    },
-    "回忆卡选择": {
-      "label": "$回忆卡选择",
-      "type": "input",
-      "inputs": [
-        {
-          "name": "targets",
-          "label": "$回忆卡选择",
-          "default": "[]",
-          "pipeline_type": "string"
-        }
-      ],
-      "pipeline_override": {
-        "ProduceMemoryPolicy": {
-          "custom_action_param": {
-            "mode": "card",
-            "targets": "{targets}",
-            "reroll": true
-          }
-        }
-      }
-    },
-    "卡组选择": {
-      "label": "$卡组选择",
-      "type": "input",
-      "inputs": [
-        {
-          "name": "targets",
-          "label": "$卡组选择",
-          "default": "[]",
-          "pipeline_type": "string"
-        }
-      ],
-      "pipeline_override": {
-        "ProduceMemoryPolicy": {
-          "custom_action_param": {
-            "mode": "deck",
-            "targets": "{targets}",
-            "reroll": true
-          }
-        }
-      }
-    },
     "雨夜燕卡片-zh_CN自定义歌曲名称": {
       "type": "input",
       "label": "$自定义歌曲名称",
@@ -4332,34 +4239,6 @@
           }
         }
       }
-    },
-    "再生成回忆": {
-      "type": "switch",
-      "label": "$再生成回忆",
-      "description": "$再生成回忆说明",
-      "default_case": "No",
-      "cases": [
-        {
-          "name": "Yes",
-          "pipeline_override": {
-            "ProduceMemoryPolicy": {
-              "custom_action_param": {
-                "reroll": true
-              }
-            }
-          }
-        },
-        {
-          "name": "No",
-          "pipeline_override": {
-            "ProduceMemoryPolicy": {
-              "custom_action_param": {
-                "reroll": false
-              }
-            }
-          }
-        }
-      ]
     },
     "冰渡香名江卡片-zh_CN": {
       "type": "select",

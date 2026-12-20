@@ -48,6 +48,24 @@ def load_all():
 
 
 class PipelineConsistencyTest(unittest.TestCase):
+    def test_support_card_entry_is_defined_everywhere_and_only_enabled_in_chinese(self):
+        interface = json.loads((ROOT / "assets/interface.json").read_text(encoding="utf-8"))
+        task = next(t for t in interface["task"] if t["name"] == "支援卡识别")
+        self.assertEqual("SupportCards", task["entry"])
+        self.assertEqual({"插件版汉化", "DMM插件汉化版"}, set(task["resource"]))
+        for resource in interface["resource"]:
+            with self.subTest(resource=resource["name"]):
+                nodes = {}
+                for path in resource["path"]:
+                    for file in (ROOT / "assets" / path / "pipeline").glob("*.json"):
+                        for name, node in json.loads(file.read_text(encoding="utf-8")).items():
+                            if name.startswith("SupportCards") or name == "IdolsClick":
+                                nodes.setdefault(name, {}).update(node)
+                entry = nodes[task["entry"]]
+                self.assertEqual(resource["name"] in task["resource"], entry.get("enabled", True))
+                self.assertIn("SupportCardsHomeFlag", entry["next"])
+                self.assertEqual("SupportCardsAuto", nodes["SupportCardsAuto"]["action"]["param"]["custom_action"])
+
     def test_every_scenario_entry_shares_the_common_guards_in_the_same_order(self):
         for file, entry in ENTRIES:
             with self.subTest(entry=entry):

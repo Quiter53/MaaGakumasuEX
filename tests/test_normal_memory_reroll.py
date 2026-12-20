@@ -288,17 +288,29 @@ class NormalMemoryRerollTests(unittest.TestCase):
         self.assertEqual(1, game.spends)
 
     def test_task_options_and_translations_cover_both_resources(self):
+        interface = json.loads((ROOT/'assets/interface.json').read_text('utf8'))
+        documents = {Path(path).name: json.loads((ROOT/'assets'/path).read_text('utf8'))
+                     for path in interface['import']}
+        options = {}
+        for doc in [interface, *documents.values()]:
+            definitions = doc.get('option', {})
+            self.assertFalse(options.keys() & definitions.keys(), 'duplicate imported option')
+            options.update(definitions)
         for filename in ('produce.json', 'produce_cn.json'):
-            options = json.loads((ROOT/'assets/tasks'/filename).read_text('utf8'))['option']
-            normal, card, deck = options['培育模式']['cases']
-            self.assertEqual(['培育次数', '再生成回忆'], normal['option'])
-            self.assertNotIn('再生成回忆', card['option'] + deck['option'])
-            switch = options['再生成回忆']
-            self.assertEqual('switch', switch['type'])
-            self.assertEqual('No', switch['default_case'])
-            self.assertEqual([True, False], [c['pipeline_override']['ProduceMemoryPolicy']['custom_action_param']['reroll'] for c in switch['cases']])
-            for mode in ('回忆卡选择', '卡组选择'):
-                self.assertTrue(options[mode]['pipeline_override']['ProduceMemoryPolicy']['custom_action_param']['reroll'])
+            task = documents[filename]['task'][0]
+            self.assertIn('培育模式', task['option'])
+            self.assertTrue(set(task['option']) <= options.keys())
+        normal, card, deck = options['培育模式']['cases']
+        self.assertEqual(['培育次数', '再生成回忆'], normal['option'])
+        self.assertNotIn('再生成回忆', card['option'] + deck['option'])
+        self.assertIn('回忆卡选择', card['option'])
+        self.assertIn('卡组选择', deck['option'])
+        switch = options['再生成回忆']
+        self.assertEqual('switch', switch['type'])
+        self.assertEqual('No', switch['default_case'])
+        self.assertEqual([True, False], [c['pipeline_override']['ProduceMemoryPolicy']['custom_action_param']['reroll'] for c in switch['cases']])
+        for mode in ('回忆卡选择', '卡组选择'):
+            self.assertTrue(options[mode]['pipeline_override']['ProduceMemoryPolicy']['custom_action_param']['reroll'])
         base = json.loads((ROOT/'assets/resource/base/pipeline/Produce.json').read_text('utf8'))
         self.assertFalse(base['ProduceMemoryPolicy']['action']['param']['custom_action_param']['reroll'])
         for lang in ('zh-CN', 'zh-Hant', 'en-US', 'ja-JP'):
