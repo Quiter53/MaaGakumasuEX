@@ -99,7 +99,7 @@
     "启用自动回忆": "Auto-select memories",
     "启用关注租借": "Borrow from followed users",
     "跳过准备阶段": "Skip preparation",
-    "跳过准备阶段说明": "Enable only when resuming an interrupted run.",
+    "跳过准备阶段说明": "Enable to resume from inside a run. Turn it off when starting 初, NIA or HIF qualifiers from Home. HIF finals detect Home, memory selection, start confirmation and active runs first. Memory selection still runs with this option on.",
     "无": "None",
     "跳过选择偶像": "Skip idol selection",
     "跟随老师的建议": "Follow teacher advice",

@@ -21,6 +21,7 @@ class RewardActionBudget:
     confirmed: int = 0
     suspended: bool = False
     pending_before: int | None = None
+    awaiting_task_count: bool = False
 
     @property
     def can_attempt(self) -> bool:
@@ -59,3 +60,24 @@ class RewardActionBudget:
         self.observe(after)
         self.suspended = True
         return False
+
+
+def reconcile_task_start(budgets: dict[str, RewardActionBudget], counts: dict[str, int | None]) -> bool:
+    """Detect a different cultivation when preparation was bypassed.
+
+    Only the first stable reading of each control after task start can prove
+    replenishment. Both controls belong to one cultivation, so discard stale
+    pending clicks for the other control too, even if its number is unchanged.
+    Never discard a counter already established during this task.
+    """
+    inherited = {name: budget for name, budget in budgets.items() if budget.awaiting_task_count}
+    visible = {
+        name: value for name, value in counts.items()
+        if name in inherited and type(value) is int and 0 <= value <= 9
+    }
+    if any(budget.remaining is not None and visible.get(name, 0) > budget.remaining for name, budget in inherited.items()):
+        budgets.update({name: RewardActionBudget() for name in inherited})
+        return True
+    for name in visible:
+        inherited[name].awaiting_task_count = False
+    return False

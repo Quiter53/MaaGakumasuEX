@@ -18,7 +18,7 @@ from custom.card_visual import (
     reconcile_visual_identity,
 )
 from custom.drink_policy import TARGET_NAMES
-from custom.reward_counts import parse_remaining
+from custom.reward_counts import parse_remaining, reconcile_task_start
 from custom.reward_layout import reward_card_row
 from custom.frame_geometry import reference_frame
 from maa.agent.agent_server import AgentServer
@@ -1026,6 +1026,8 @@ class ProduceChooseRewardAuto(CustomAction):
     @classmethod
     def _sync_reward_action_counts(cls, context: Context, image, log_summary: bool = False) -> dict:
         page_counts = cls._stable_action_counts(context, image)
+        if reconcile_task_start(shared._REWARD_BUDGETS, page_counts):
+            logger.info("本次任务首次识别到更多可用次数，已按当前培育重新核对除去和刷新次数")
         for action, remaining in page_counts.items():
             budget = shared._REWARD_BUDGETS[action]
             if budget.pending_before is not None:
@@ -1039,9 +1041,10 @@ class ProduceChooseRewardAuto(CustomAction):
         if log_summary:
             for action, label in (("remove", "除去"), ("refresh", "刷新")):
                 budget = shared._REWARD_BUDGETS[action]
+                visible = page_counts[action]
                 logger.info(
-                    f"{label}预算：确认消耗={budget.confirmed}，"
-                    f"剩余={budget.remaining if budget.remaining is not None else '未知'}，"
+                    f"{label}预算：本页显示={visible if visible is not None else '未确认'}，"
+                    f"确认消耗={budget.confirmed}，记录剩余={budget.remaining if budget.remaining is not None else '未知'}，"
                     f"暂停尝试={budget.suspended}"
                 )
         return page_counts

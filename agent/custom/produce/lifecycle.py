@@ -55,6 +55,8 @@ class ProduceLoadCardLists(CustomAction):
 
         if configure_hif_start_routes(context):
             logger.info("HIF本战入口：已接入开始确认页，保留道具开关与准备步骤")
+        for budget in shared._REWARD_BUDGETS.values():
+            budget.awaiting_task_count = True
         loop = (context.get_node_data("ProduceLoop") or {}) if context is not None else {}
         limit = loop.get("max_hit")
         logger.info(
