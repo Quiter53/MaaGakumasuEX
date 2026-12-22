@@ -1,4 +1,4 @@
-"""Opt-in HIF qualifier itinerary, anchored to the on-screen exam countdown."""
+"""HIF qualifier calendar and optional custom route, anchored to the exam countdown."""
 
 import json
 import re
@@ -12,17 +12,30 @@ from maa.custom_action import CustomAction
 from maa.custom_recognition import CustomRecognition
 from utils import logger
 
+from .cultivation_hud import read_health
 from .frame_geometry import reference_frame
 from .hif import _next_targets, _ocr, read_hif_events
+from .params import action_params
 
 ROOT = Path(__file__).resolve().parents[2]
 CONFIG_PATH = ROOT / "config/hif_selection_route.json"
 DEFAULT_PATH = ROOT / "tools/hif_selection_route.example.json"
 EXAM_DAYS = (7, 13, 20)
+DEFAULT_DAYS = (
+    "supply", "lesson", "class", "lesson", "outing", "class", "exam",
+    "supply", "lesson", "class", "lesson", "guidance", "exam",
+    "supply", "lesson", "supply", "class", "lesson", "shop", "exam",
+)
+# Budget both SP lessons after each exam. Recheck the last class + SP on day 16.
+SP_COST, CLASS_COST = 8, 5
+EXAM_BUDGET = SP_COST * 2 + CLASS_COST
+OUTING_BUDGET = {8: EXAM_BUDGET, 14: EXAM_BUDGET, 16: CLASS_COST + SP_COST}
+ACTION_NAMES = {"supply": "补给", "lesson": "公开课程", "class": "授业", "outing": "外出",
+                "guidance": "特别指导", "shop": "咨询"}
 ATTRIBUTES = ("Vo", "Da", "Vi")
 ACTIVITIES = {"supply", "outing", "lesson", "class", "guidance", "shop", "exam"}
 TILE_LABELS = {
-    "supply": ("差し入れ", "活動支給", "活动支给"),
+    "supply": ("差し入れ", "活動支給", "活动支给", "支给", "支給"),
     "outing": ("お出かけ", "おでかけ", "外出"),
     "guidance": ("特別指導", "特别指导"),
     "shop": ("相談", "咨询"),
@@ -95,8 +108,7 @@ def qualifier_task(context):
 
 
 def active_profile(context):
-    # Absence is off. The public profile is a reusable template, not an
-    # instruction to silently take over existing qualifier runs.
+    # Only a user profile may override reward, shopping and P-item preferences.
     if not CONFIG_PATH.is_file() or not qualifier_task(context):
         return None
     try:
@@ -104,6 +116,20 @@ def active_profile(context):
     except (OSError, json.JSONDecodeError) as error:
         raise RouteError(f"HIF 选拔路线配置无法读取：{error}") from error
     return data if data["enabled"] else None
+
+
+def default_route(context):
+    # An explicitly disabled route file retains the legacy event picker.
+    return not CONFIG_PATH.is_file() and qualifier_task(context)
+
+
+def default_action(day, health=None):
+    if day in OUTING_BUDGET:
+        if health is None:
+            raise RouteError(f"第 {day} 日尚未读清体力")
+        if health[0] < OUTING_BUDGET[day]:
+            return "outing"
+    return DEFAULT_DAYS[day - 1]
 
 
 @dataclass(frozen=True)
@@ -150,7 +176,10 @@ def read_activity_tiles(context, image):
 @AgentServer.custom_recognition("ProduceHIFSelectionSchedule")
 class ProduceHIFSelectionSchedule(CustomRecognition):
     def analyze(self, context, argv):
-        if active_profile(context) is None or read_progress(context, argv.image) is None:
+        if not default_route(context) and active_profile(context) is None:
+            return None
+        progress = read_progress(context, argv.image)
+        if progress is None or progress.day in EXAM_DAYS:
             return None
         prompt = _ocr(context, argv.image, [120, 820, 480, 85], ["行動を選択してください", "请选择行动", "請選擇行動"])
         if prompt and (read_activity_tiles(context, argv.image)
@@ -171,7 +200,9 @@ class ProduceHIFSelectionChoices(CustomRecognition):
     def analyze(self, context, argv):
         from .hif import read_hif_choices, read_outing_choices
 
-        if active_profile(context) is not None and (read_hif_choices(context, argv.image) or len(read_outing_choices(context, argv.image)) == 3):
+        if not default_route(context) and active_profile(context) is None:
+            return None
+        if read_hif_choices(context, argv.image) or len(read_outing_choices(context, argv.image)) == 3:
             return CustomRecognition.AnalyzeResult(box=[52, 650, 616, 300], detail={"stage": "qualifier_choices"})
         return None
 
@@ -270,7 +301,7 @@ def schedule(context, image):
     """None means inactive; False means an active route lacks current evidence."""
     try:
         profile = active_profile(context)
-        if profile is None:
+        if profile is None and not default_route(context):
             return None
         first = read_progress(context, image)
         time.sleep(0.2)
@@ -283,7 +314,13 @@ def schedule(context, image):
             state = {}
         if state.get("day") == 12 and progress.day > 12 and state.get("action") in ("guidance", "shop"):
             state["day12_completed"] = state["action"]
-        action = _guidance_action(context, current, progress, profile, state)
+        health = None
+        if profile is None:
+            if progress.day in OUTING_BUDGET:
+                health = read_health(context, current)
+            action = default_action(progress.day, health)
+        else:
+            action = _guidance_action(context, current, progress, profile, state)
         if action == "exam":
             logger.info(f"HIF 选拔第 {progress.day} 日：交回考试入口")
             return False
@@ -295,18 +332,25 @@ def schedule(context, image):
             after = read_hif_events(context, current, label)
             if read_progress(context, current) != progress or not before or not after:
                 raise RouteError(f"第 {progress.day} 日未确认{label}入口")
+            if profile is None and any(len(rows) != 3 or {r[0] for r in rows} != set(ATTRIBUTES) for rows in (before, after)):
+                raise RouteError(f"第 {progress.day} 日未完整确认三项属性")
             handler = lesson_handler(profile, progress.day, action)
             attribute = handler._lesson_attribute(context, current, after, label)
             box = next((list(row[1]) for row in after if row[0] == attribute), None)
             old = next((list(row[1]) for row in before if row[0] == attribute), None)
         else:
-            before = read_activity_tiles(context, _capture(context))
+            # The optional deck inspection can open a drawer and restore the page.
+            before = read_activity_tiles(context, _capture(context) if profile else current)
             time.sleep(0.2)
             current = _capture(context)
             after = read_activity_tiles(context, current)
             box, old = after.get(action), before.get(action)
             if read_progress(context, current) != progress:
                 raise RouteError("选择行动前日程已经变化")
+            if health is not None:
+                if read_health(context, current) != health:
+                    raise RouteError("选择行动前体力读数不一致")
+                logger.info(f"HIF 选拔第 {progress.day} 日体力 {health[0]}/{health[1]}，后续课程预留 {OUTING_BUDGET[progress.day]} 点")
         if not _same_box(old, box):
             raise RouteError(f"第 {progress.day} 日未确认 {action} 的稳定按钮")
         from .produce.shop import ProduceShoppingAuto
@@ -314,11 +358,13 @@ def schedule(context, image):
         ProduceShoppingAuto._reset_visit(context)
         state.update(day=progress.day, exam=progress.exam, remaining=progress.remaining, action=action)
         _save_state(context, state)
-        logger.info(f"HIF 选拔第 {progress.day} 日（考试 {progress.exam} 剩余 {progress.remaining} 日）：{action}")
+        logger.info(f"HIF 选拔第 {progress.day} 日（考试 {progress.exam} 剩余 {progress.remaining} 日）：{ACTION_NAMES[action]}")
         if not _click(context, box):
             return False
         if action == "shop":
             context.run_task("ProduceShoppingEntry")
+        elif action == "guidance" and profile is None:
+            context.run_task("ProduceGuideEntry")
         return True
     except RouteError as error:
         logger.warning(f"HIF 选拔路线：{error}")
@@ -329,6 +375,20 @@ def lesson_handler(profile, day, action):
     from .produce.options import ProduceHIFChooseClassAuto, ProduceHIFChooseCourseAuto
 
     base = ProduceHIFChooseCourseAuto if action == "lesson" else ProduceHIFChooseClassAuto
+    if profile is None:
+        if action == "lesson":
+            return base()
+
+        class QualifierClass(base):
+            @staticmethod
+            def _strategy(context):
+                # Use the selected idol's effect, independent of the main battle settings.
+                node = context.get_node_data("ProduceChooseNIAEventFlag") or {}
+                params = action_params(node.get("action", {}).get("param", {}).get("custom_action_param"))
+                second = params.get("effect") in ("感性·集中", "理性·干劲", "非凡·全力")
+                return {"lesson_attribute": "first", "lesson_option": 2 if second else 1}
+
+        return QualifierClass()
 
     class RouteLesson(base):
         @staticmethod
@@ -396,10 +456,25 @@ def preview_class_effect(context, image, rows, effect):
 def options(context, argv):
     try:
         profile = active_profile(context)
-        if profile is None:
+        if profile is None and not default_route(context):
             return None
         from .hif import outing_header, read_hif_choice_kind
         from .produce.options import ProduceHIFChooseOutingAuto
+
+        if profile is None:
+            # The choice screen has no countdown. Resume from its own header, even
+            # after reconnecting without the prior schedule's in-memory state.
+            image = _capture(context)
+            kind = read_hif_choice_kind(context, image)
+            if kind in ("class", "course"):
+                action = "class" if kind == "class" else "lesson"
+                return lesson_handler(None, None, action).run(context, argv)
+            if outing_header(context, image):
+                from .outing import choose_outing
+
+                choose_outing(context, image)
+                return True
+            return None
 
         state = _state(context)
         day, action = state.get("day"), state.get("action")

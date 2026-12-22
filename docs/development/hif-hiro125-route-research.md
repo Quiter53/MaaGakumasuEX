@@ -1,6 +1,8 @@
 # みちなる広 HIF 选拔实验
 
-偶像：篠澤広「みちなるひろがる」，好印象。实验配置在 `tools/hif_selection_route.example.json`，复制为运行目录的 `config/hif_selection_route.json` 后启用。默认关闭，现有 EX 路线不受影响。
+本文记录篠澤広「みちなるひろがる」好印象的专用实验。实验配置在 `tools/hif_selection_route.example.json`，复制为运行目录的 `config/hif_selection_route.json` 后启用。v2.4.9 起，无配置的选拔使用[通用固定日程](../zh_cn/功能说明.md)，不启用本文的目标卡、授业效果和道具偏好。
+
+通用日程参考了近期的[好印象选拔实战](https://www.jagaimogameblog.com/entry/HIF_S4Plus4)和[感性选拔实战](https://www.jagaimogameblog.com/entry/THE_IDOLMASTER_Gakuen_HIF_S4Plus7)。两次考试后均按 21 点决定是否外出。第 16 天的 13 点复核由脚本根据[剩余日程和消耗](https://seesaawiki.jp/gakumasu/d/H.I.F)推算。第 12 天固定指导、第 19 天固定咨询，避免引入持牌和饮料分支。
 
 参考[あすぱら的好印象纸吹雪路线](https://note.com/t_aspara/n/n776a23cdbdac)，作者在 2026-05-27 补充适用于みちなる広。该攻略使用 Vo 四支援。首轮实机为 Da 四支援，课程按 Da、Vo、Vi；第二轮自动编队为 Vo 三张、Da 两张、Vi 一张，课程按 Vo、Da、Vi。两轮均优先 SP 课程。
 
@@ -35,7 +37,7 @@
 
 同一第二场牌组、三瓶饮料时机和四个抽牌种子的离线对照：64 次搜索得分 39760、58968、62635、52546；256 次为 41095、58968、62635、52546。增加搜索量只改善其中一组，暂保留 64 次。选拔奖励页接入原库的早期再抽选判断，使用画面确认的剩余次数，单页最多三次；没有已确认按钮的动作不提供给策略。换牌页仍单独处理。
 
-便携包的路线示例位于 `tools/hif_selection_route.example.json`，复制为 `config/hif_selection_route.json` 后修改启用；默认不会接管现有选拔任务。
+便携包的专用路线示例默认关闭。已有 `config/hif_selection_route.json` 且显式关闭的用户沿用通用事件选择逻辑。
 
 第三轮首场通过，结算截图为 14268 分，23 次确认动作（含两瓶饮料）的终局回放同为 14268。开局一次やる気错读使模型把第一张牌的元气增量少算 4：原库状态栏按 1600p 比例定位，EX 720p 的数值位置不同。现按实际固定状态槽读取好印象与やる気，要求活动图标与独立数字区域；修改后重放确认历史，已观测分数、体力、元气、回合均无差异。43 项 HUD 检查含真实图片回放通过，截图随 Lab 保存。
 

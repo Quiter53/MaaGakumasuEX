@@ -67,9 +67,137 @@ def test_ambiguous_or_other_scene_date_is_unknown(texts):
     assert route.parse_progress(texts) is None
 
 
-def test_public_default_is_off_and_valid_when_enabled():
+def test_optional_hero_template_is_off_and_valid_when_enabled():
     assert not json.loads(route.DEFAULT_PATH.read_text(encoding="utf-8"))["enabled"]
     assert route.validate_profile(profile())["lesson_attributes"][0] == "Da"
+
+
+@pytest.fixture
+def builtin(tmp_path, monkeypatch):
+    monkeypatch.setattr(route, "CONFIG_PATH", tmp_path / "route.json")
+    monkeypatch.setattr(route.time, "sleep", lambda _: None)
+    return context()
+
+
+def test_qualifier_uses_calendar_only_without_a_user_file(builtin):
+    assert route.default_route(builtin)
+    assert route.active_profile(builtin) is None
+    assert route.shop_targets(builtin) == set()
+    for enabled in (False, True):
+        route.CONFIG_PATH.write_text(json.dumps({**profile(), "enabled": enabled}), encoding="utf-8")
+        assert not route.default_route(builtin)
+        assert bool(route.active_profile(builtin)) == enabled
+        if not enabled:
+            assert route.schedule(builtin, builtin.image) is None
+
+
+@pytest.mark.parametrize("node,override", [
+    ("ProduceChooseDifficulty", {"expected": "本戦"}),
+    ("ProduceChooseScenario", {"template": ["produce/produce_mainpage_nia.png"]}),
+    ("ProduceEntryFlag", {"next": [{"name": "ProduceEntryHIF"}]}),
+])
+def test_default_never_runs_on_other_tasks(builtin, node, override):
+    builtin.nodes[node] = override
+    assert route.schedule(builtin, builtin.image) is None
+    assert route.options(builtin, None) is None
+    assert route.ProduceHIFSelectionSchedule().analyze(builtin, NS(image=builtin.image)) is None
+    builtin.tasker.controller.post_click.assert_not_called()
+
+
+def test_only_approved_outing_days_depend_on_health():
+    days = ["supply", "lesson", "class", "lesson", "outing", "class", "exam",
+            "supply", "lesson", "class", "lesson", "guidance", "exam",
+            "supply", "lesson", "supply", "class", "lesson", "shop", "exam"]
+    assert [route.default_action(day, (42, 42)) for day in range(1, 21)] == days
+    for day, expected in enumerate(days, 1):
+        assert route.default_action(day, (0, 42)) == ("outing" if day in (8, 14, 16) else expected)
+
+
+@pytest.mark.parametrize("day,exam,left,hp,expected", [
+    (8, 2, 5, 20, "outing"), (8, 2, 5, 21, "supply"),
+    (14, 3, 6, 20, "outing"), (14, 3, 6, 21, "supply"),
+    (16, 3, 4, 12, "outing"), (16, 3, 4, 13, "supply"),
+])
+def test_schedule_reserves_upcoming_lessons(builtin, day, exam, left, hp, expected):
+    tiles = {"supply": [330, 1060, 60, 30], "outing": [140, 1060, 60, 30]}
+    with patch.object(route, "read_progress", return_value=route.Progress(exam, left, day)), \
+         patch.object(route, "read_activity_tiles", return_value=tiles), \
+         patch.object(route, "read_health", return_value=(hp, 42)) as hud:
+        assert route.schedule(builtin, builtin.image) is True
+    assert hud.call_count == 2
+    assert route._state(builtin)["action"] == expected
+    builtin.tasker.controller.post_click.assert_called_once_with(tiles[expected][0] + 30, 1075)
+
+
+@pytest.mark.parametrize("reads", [[None], [(20, 42), None], [(20, 42), (21, 42)], [(20, 42), (20, 41)]])
+def test_uncertain_health_does_not_spend_a_day(builtin, reads):
+    with patch.object(route, "read_progress", return_value=route.Progress(2, 5, 8)), \
+         patch.object(route, "read_activity_tiles", return_value={"outing": [140, 1060, 60, 30]}), \
+         patch.object(route, "read_health", side_effect=reads):
+        assert route.schedule(builtin, builtin.image) is False
+    builtin.tasker.controller.post_click.assert_not_called()
+    assert not route._state(builtin)
+
+
+def test_missing_outing_never_substitutes_supply(builtin):
+    with patch.object(route, "read_progress", return_value=route.Progress(3, 4, 16)), \
+         patch.object(route, "read_activity_tiles", return_value={"supply": [330, 1060, 60, 30]}), \
+         patch.object(route, "read_health", return_value=(10, 42)):
+        assert route.schedule(builtin, builtin.image) is False
+    builtin.tasker.controller.post_click.assert_not_called()
+
+
+@pytest.mark.parametrize("day,exam,action,task", [
+    (12, 2, "guidance", "ProduceGuideEntry"), (19, 3, "shop", "ProduceShoppingEntry"),
+])
+def test_guidance_and_shop_do_not_branch_on_cards_or_points(builtin, day, exam, action, task):
+    tiles = {"guidance": [310, 1060, 100, 30], "shop": [120, 1060, 100, 30]}
+    with patch.object(route, "read_progress", return_value=route.Progress(exam, 1, day)), \
+         patch.object(route, "read_activity_tiles", return_value=tiles), \
+         patch.object(route, "_guidance_action", side_effect=AssertionError), \
+         patch.object(route, "read_health", side_effect=AssertionError):
+        assert route.schedule(builtin, builtin.image)
+    assert route._state(builtin)["action"] == action
+    builtin.run_task.assert_called_once_with(task)
+    assert not route.shop_targets(builtin)
+
+
+@pytest.mark.parametrize("exam,day", [(1, 7), (2, 13), (3, 20)])
+def test_exams_stay_with_exam_pipeline(builtin, exam, day):
+    with patch.object(route, "read_progress", return_value=route.Progress(exam, 0, day)), \
+         patch.object(route, "_ocr", side_effect=AssertionError):
+        assert route.ProduceHIFSelectionSchedule().analyze(builtin, NS(image=builtin.image)) is None
+    builtin.tasker.controller.post_click.assert_not_called()
+
+
+@pytest.mark.parametrize("effect,option", [
+    ("感性·好调", 1), ("理性·好印象", 1), ("非凡·强气", 1),
+    ("感性·集中", 2), ("理性·干劲", 2), ("非凡·全力", 2),
+])
+def test_qualifier_uses_idol_class_and_ignores_main_battle_settings(builtin, effect, option):
+    params = {"first": "Da", "second": "Vi", "effect": effect}
+    builtin.nodes["ProduceChooseNIAEventFlag"] = {"action": {"param": {"custom_action_param": json.dumps(params)}}}
+    builtin.nodes["ProduceHIFStrategy"] = {"attach": {"lesson_attribute": "third", "lesson_option": 3}}
+    handler = route.lesson_handler(None, 3, "class")
+    assert handler._lesson_attribute(builtin, None, [], "授業") == "Da"
+    assert handler._strategy(builtin)["lesson_option"] == option
+
+
+def test_resume_outing_without_calendar_uses_preview_and_does_not_roll_randomly(builtin):
+    with patch("custom.hif.read_hif_choice_kind", return_value=None), \
+         patch("custom.hif.outing_header", return_value=[69, 49, 85, 26]), \
+         patch("custom.outing.choose_outing") as choose:
+        assert route.options(builtin, None)
+        choose.assert_called_once_with(builtin, builtin.image)
+
+
+def test_unknown_day_does_not_fall_through_to_teacher_or_generic_picker(builtin):
+    from custom.produce.events import ProduceChooseEventAuto
+
+    with patch.object(route, "read_progress", return_value=None), \
+         patch.object(ProduceChooseEventAuto, "_choose_best_event", side_effect=AssertionError):
+        assert not ProduceChooseEventAuto().run(builtin, None)
+    builtin.tasker.controller.post_click.assert_not_called()
 
 
 @pytest.mark.parametrize("key,value", [("lesson_attributes",["Da","Da","Vi"]), ("days",["supply"]*20),
