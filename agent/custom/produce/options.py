@@ -102,7 +102,7 @@ class ProduceChooseOptionsAuto(CustomAction):
     1. 获取第一、第二、第三属性的当前分数
     2. THIRD_ATTR_PROBABILITY 概率选择第三属性，剩余概率选择第二属性
     3. 在可用选项中执行双击选择
-    4. 若目标选项不可用，按优先级 fallback：null > 第二属性 > 第三属性 > 随机
+    4. 外出单独预览奖励。普通属性页缺少目标时按无属性、第二属性、第三属性顺序选择。
     """
 
     OPTIONS_CONFIG = {
@@ -159,6 +159,11 @@ class ProduceChooseOptionsAuto(CustomAction):
         self.first = preference["first"]
         self.second = preference["second"]
         image = context.tasker.controller.post_screencap().wait().get()
+        from custom.outing import choose_outing, preview_visible
+
+        if preview_visible(image) and outing_header(context, image):
+            choose_outing(context, image)
+            return True
         params = action_params(argv.custom_action_param)
         fallback = params.get("consecutive_failure_fallback") is True
         if fallback:
@@ -179,6 +184,14 @@ class ProduceChooseOptionsAuto(CustomAction):
         if not options:
             logger.debug("选项页面已变化，交回主流程重新识别")
             return True
+        if any("null" in opt for opt in options):
+            if outing_header(context, image):
+                choose_outing(context, image)
+                return True
+            if all("null" in opt for opt in options):
+                logger.debug("只识别到无属性按钮，尚未确认外出标题，重新识别")
+                return True
+        logger.info("可用选项: " + ", ".join("无属性" if "null" in opt else next(iter(opt)) for opt in options))
         score = self._get_current_score(context, image) or {"Vo": 0, "Da": 0, "Vi": 0, "max": 1}
 
         # 计算选择
@@ -238,7 +251,8 @@ class ProduceChooseOptionsAuto(CustomAction):
             center_x = target_box[0] + target_box[2] // 2
             center_y = target_box[1] + target_box[3] // 2
             self._double_click(context, center_x, center_y)
-            logger.info(f"已选择选项: {choice}, 坐标: ({center_x}, {center_y})")
+            label = "无属性" if choice == "null" else choice
+            logger.info(f"已选择选项: {label}, 坐标: ({center_x}, {center_y})")
         else:
             logger.warning("没有可用选项，无法选择")
             return True  # 没有选项可选时默认返回True，避免卡死在这里
@@ -284,7 +298,6 @@ class ProduceChooseOptionsAuto(CustomAction):
     def _get_available_options(self, context: Context, image) -> List[Dict[str, Any]]:
         """获取可用选项列表"""
         available_options = []
-        available_options_name = ""
 
         for option_name, option_img in self.OPTIONS_CONFIG.items():
             reco_detail = context.run_recognition(
@@ -293,10 +306,10 @@ class ProduceChooseOptionsAuto(CustomAction):
                 pipeline_override={"ProduceWorkOptionsTemplate": {"template": option_img}},
             )
             if reco_detail and reco_detail.hit:
-                available_options.append({option_name: reco_detail.best_result.box})
-                available_options_name += f"{option_name}, "
-
-        logger.info(f"可用选项: {available_options_name.rstrip(', ')}")
+                if option_name == "null":
+                    available_options.extend({option_name: row.box} for row in reco_detail.filtered_results)
+                else:
+                    available_options.append({option_name: reco_detail.best_result.box})
         return available_options
 
     def _double_click(self, context: Context, x: int, y: int):

@@ -126,12 +126,17 @@ FAILURE_GATE = FailureGate()
 
 @AgentServer.custom_recognition("ProduceWorkOptionsStrict")
 class ProduceWorkOptionsStrict(CustomRecognition):
-    """主循环的严格三选项识别：结果与原 TemplateMatch 节点相同，并留给同帧的兜底节点复用。"""
+    """优先匹配原三选项模板，另识别已打开预览的外出页面。"""
 
     def analyze(self, context, argv):
         detail = STRICT_MEMO.recognize(context, argv.image)
         if detail and detail.hit and detail.best_result is not None:
             return CustomRecognition.AnalyzeResult(box=list(detail.best_result.box), detail={"strict": True})
+        from custom.outing import selected_outing_box
+
+        selected = selected_outing_box(context, argv.image)
+        if selected:
+            return CustomRecognition.AnalyzeResult(box=list(selected), detail={"outing_preview": True})
         return None
 
 
