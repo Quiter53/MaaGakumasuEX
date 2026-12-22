@@ -1,6 +1,36 @@
-"""Validate complete three/four-card reward rows in 720px game frames."""
+"""Validate reward rows and event strengthening grids in 720px game frames."""
 
 from itertools import product
+
+
+def strengthen_card_boxes(results) -> list:
+    """Read individual visible tiles after the strengthening header matched.
+
+    Disabled tiles can interrupt any row. Never fill a hole from neighbouring
+    cards, and never let a recommendation override a disabled detection.
+    """
+    slots = {}
+    disabled = set()
+    for result in results:
+        x, y, w, h = map(int, result.box)
+        if not (100 <= w <= 135 and 100 <= h <= 165):
+            continue
+        cx, cy = x + w // 2, y + h // 2
+        # The 116px square icons have a 146px pitch. Badges and highlights
+        # can extend the detector box beyond the artwork.
+        col = round((cx - 140) / 146)
+        row = round((cy - 756) / 146)
+        if not (0 <= col < 4 and 0 <= row < 3):
+            continue
+        if abs(cx - (140 + col * 146)) > 12 or abs(cy - (756 + row * 146)) > 22:
+            continue
+        slot = row, col
+        if result.label == "useless":
+            disabled.add(slot)
+        elif result.label in ("cards", "suggestions") and h <= 150:
+            if slot not in slots or result.score > slots[slot][0]:
+                slots[slot] = result.score, [cx - 58, cy - 58, 116, 116]
+    return [slots[key][1] for key in sorted(slots.keys() - disabled)]
 
 
 def reward_card_row(candidates: list) -> list:

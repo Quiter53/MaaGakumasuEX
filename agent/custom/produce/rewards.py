@@ -19,7 +19,8 @@ from custom.card_visual import (
 )
 from custom.drink_policy import TARGET_NAMES
 from custom.reward_counts import parse_remaining, reconcile_task_start
-from custom.reward_layout import reward_card_row
+from custom.reward_layout import reward_card_row, strengthen_card_boxes
+from custom.deck_scan import deck_card_disabled
 from custom.frame_geometry import reference_frame
 from maa.agent.agent_server import AgentServer
 
@@ -29,7 +30,7 @@ from .options import ProduceHIFAttributeBase
 
 @AgentServer.custom_action("ProduceChooseStrengthenAuto")
 class ProduceChooseStrengthenAuto(CustomAction):
-    """Rank the event's candidate row before entering its existing confirmation flow."""
+    """Rank selectable tiles across the visible event grid before confirmation."""
 
     @staticmethod
     def selection_key(item, whitelist):
@@ -41,8 +42,6 @@ class ProduceChooseStrengthenAuto(CustomAction):
         whitelist = set(lists["whitelist"]["cards"]) if lists["whitelist"]["enabled"] else set()
         reward = ProduceChooseRewardAuto()
         previous = None
-        selected = None
-        saw_candidates = False
         for _ in range(14):
             if context.tasker.stopping:
                 return True
@@ -52,26 +51,22 @@ class ProduceChooseStrengthenAuto(CustomAction):
             flag = context.run_recognition("ProduceChooseStrengthenFlag", image)
             if not (flag and flag.hit):
                 return True
-            candidates = reward._evaluate(context, image)
-            saw_candidates |= bool(candidates)
-            signature = reward._scene_signature(image, candidates)
-            if candidates and reward._reward_frames_stable(previous, signature):
-                selected = max(candidates, key=lambda item: self.selection_key(item, whitelist))
+            detection = context.run_recognition("ProduceRecognitionCards", image)
+            boxes = strengthen_card_boxes(detection.all_results) if detection and detection.hit else []
+            boxes = [box for box in boxes if not deck_card_disabled(image, box)]
+            signature = reward._scene_signature(image, [{"box": box} for box in boxes])
+            if boxes and reward._reward_frames_stable(previous, signature):
                 break
-            previous = signature if candidates else None
+            previous = signature if boxes else None
             time.sleep(0.25)
-        if context.tasker.stopping:
-            return True
-        if selected is None:
-            if saw_candidates:
-                logger.info("强化候选牌尚未稳定，返回页面识别")
-                return True
-            # Keep the original first-card policy when this layout cannot be
-            # read. The strengthen header was checked on every observation.
-            logger.warning("强化候选牌未能识别，沿用原流程选择第一张")
-            context.tasker.controller.post_click(140, 760).wait()
         else:
-            reward._click_card(context, selected)
+            logger.warning("未能稳定识别可强化的卡牌，返回页面识别")
+            return True
+        candidates = reward._evaluate(context, image, verified_boxes=boxes)
+        if context.tasker.stopping or not candidates:
+            return True
+        selected = max(candidates, key=lambda item: self.selection_key(item, whitelist))
+        reward._click_card(context, selected)
         time.sleep(0.25)
         if context.tasker.stopping:
             return True
@@ -83,10 +78,9 @@ class ProduceChooseStrengthenAuto(CustomAction):
         flag = context.run_recognition("ProduceChooseStrengthenFlag", current)
         confirm = context.run_recognition("ProduceChooseStrengthen", current) if flag and flag.hit else None
         if confirm and confirm.hit:
-            if selected is not None:
-                reason = "白名单优先，" if selected["name_key"] in whitelist else ""
-                extra = "再动" if selected["extra_action"] == "yes" else "普通"
-                logger.info(f"强化选择：{selected['name']}（{reason}{selected['rarity']}，{extra}）")
+            reason = "白名单优先，" if selected["name_key"] in whitelist else ""
+            extra = "再动" if selected["extra_action"] == "yes" else "普通"
+            logger.info(f"强化选择：{selected['name']}（{reason}{selected['rarity']}，{extra}，可选 {len(candidates)} 张）")
             context.run_task("ProduceChooseStrengthen")
         return True
 
@@ -942,7 +936,7 @@ class ProduceChooseRewardAuto(CustomAction):
             from custom.square_identity import evidence as square_evidence
             from custom.square_identity import recognize as recognize_square
 
-            # Verified square slots cover both exchange pages and deletion.
+            # Strengthening, exchange and deletion use square deck artwork.
             # Ordinary reward rows retain their existing rectangular matcher.
             square = recognize_square(image, candidate["box"], rarity) if verified_boxes is not None else None
             square_attempted = verified_boxes is not None
@@ -1669,8 +1663,6 @@ class ProduceHIFChangeSourceAuto(ProduceHIFAttributeBase):
                     from custom.square_identity import resolve_selected
 
                     evaluated = resolve_selected(context, image, evaluated, change=True)
-                    from custom.deck_scan import deck_card_disabled
-
                     evaluated = [dict(item, selectable=not deck_card_disabled(image, item["box"])) for item in evaluated]
                     self._scroll_geometry = (boxes, 620)
                     return image, evaluated
@@ -1786,7 +1778,6 @@ class ProduceHIFChangeSourceAuto(ProduceHIFAttributeBase):
     def _submit(self, context: Context, selected: dict) -> bool:
         from custom.hif import is_hif_change_source
         from custom.removal import read_selected_card, selected_card_box_matches
-        from custom.deck_scan import deck_card_disabled
 
         self._source_unavailable = False
         if context.tasker.stopping:
