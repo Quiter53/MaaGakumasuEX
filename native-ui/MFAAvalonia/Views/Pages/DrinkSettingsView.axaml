@@ -59,11 +59,32 @@
                                     </Grid>
                                     <!-- 指定卡牌前使用 -->
                                     <lq:GlassPanel Classes="box" Padding="12,8" IsVisible="{Binding IsCardTiming}">
-                                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                                      <StackPanel>
+                                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10" IsVisible="{Binding !IsExtract}">
                                             <TextBlock Text="{lq:T 打出此卡前饮用：}" Classes="lg-sub" VerticalAlignment="Center" />
                                             <TextBlock Grid.Column="1" Text="{Binding CardLabel, Converter={StaticResource ExLabel}}" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                                             <Button Grid.Column="2" Classes="lg-sm" Click="PickCard" Content="{lq:T 选择卡牌}" />
                                         </Grid>
+                                        <StackPanel Spacing="6" IsVisible="{Binding IsExtract}">
+                                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                                <TextBlock Text="{lq:T 按实际出牌顺序触发，每次出牌只喝一瓶。末回合也只给目标牌。}" Classes="lg-sub" TextWrapping="Wrap" VerticalAlignment="Center" />
+                                                <Button Grid.Column="1" Classes="lg-sm" Click="PickCard" Content="{lq:T 添加目标卡}" />
+                                            </Grid>
+                                            <ItemsControl ItemsSource="{Binding Cards}">
+                                                <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate x:DataType="x:String">
+                                                        <Button Classes="lg-sm" Margin="0,0,6,4" Click="RemoveTarget" ToolTip.Tip="{lq:T 移除目标}">
+                                                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                                                <TextBlock Text="{Binding .}" FontWeight="SemiBold" />
+                                                                <TextBlock Text="×" Opacity="0.7" />
+                                                            </StackPanel>
+                                                        </Button>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                        </StackPanel>
+                                      </StackPanel>
                                     </lq:GlassPanel>
                                     <!-- 倒数 N 回合使用 -->
                                     <lq:GlassPanel Classes="box" Padding="12,8" IsVisible="{Binding IsTurnTiming}">

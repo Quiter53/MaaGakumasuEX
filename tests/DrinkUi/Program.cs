@@ -42,6 +42,20 @@ vm.Plan=0; var selected=vm.VisibleCards[0]; vm.ChooseCard(selected);
 Assert(!vm.PickerOpen && d.Card==selected.Name,"picker selection closes and saves");
 var restored=new DrinkSettingsViewModel(root);
 Assert(!restored.Drinks[0].Target && restored.Drinks[0].Timing==1 && restored.Drinks[0].Card==selected.Name,"settings survive reopen");
+var extract=restored.Drinks.Single(x=>x.Id=="340077");
+var secondTarget="びしっとキメ顔";
+Assert(extract.Cards.SequenceEqual(new[]{selected.Name}),"legacy extract target loaded as one card");
+extract.Pick(secondTarget);
+extract.Pick(secondTarget+"＋");
+Assert(extract.Cards.Count==2 && extract.Card==selected.Name,"one entry per target including upgraded cards");
+var roundTrip=new DrinkSettingsViewModel(root).Drinks.Single(x=>x.IsExtract);
+Assert(roundTrip.Cards.SequenceEqual(new[]{selected.Name,secondTarget}),"two extract targets survive reopen");
+extract.Remove(selected.Name);
+Assert(extract.Card==secondTarget && new DrinkSettingsViewModel(root).Drinks.Single(x=>x.IsExtract).Card==secondTarget,"removing first target updates legacy field");
+extract.Remove(secondTarget);
+Assert(!new DrinkSettingsViewModel(root).Drinks.Single(x=>x.IsExtract).Cards.Any(),"removing last target persists");
+extract.Pick(selected.Name);
+extract.Pick(secondTarget);
 var vinegar=restored.Drinks.Single(x=>x.Id=="767772");
 Assert(vinegar.TimingOptions.SequenceEqual(new[]{"跟随规则模式判断"})&&!vinegar.IsOpeningTiming&&!vinegar.IsCardTiming&&!vinegar.IsTurnTiming,"vinegar has one rule timing");
 vinegar.Timing=2;Assert(vinegar.Timing==0,"vinegar cannot set ordinary timing");
@@ -70,7 +84,12 @@ foreach(var width in new[]{800,1120,1600})
  using(var bitmap=new RenderTargetBitmap(new PixelSize(width,820))) { bitmap.Render(view); bitmap.Save(Path.Combine(AppContext.BaseDirectory,$"drinks-{width}-{theme}.png")); }
  restored.OpenPicker(restored.Drinks[0]); Dispatcher.UIThread.RunJobs(); view.Measure(new Size(width,820)); view.Arrange(new Rect(0,0,width,820));
  using(var bitmap=new RenderTargetBitmap(new PixelSize(width,820))) { bitmap.Render(view); bitmap.Save(Path.Combine(AppContext.BaseDirectory,$"picker-{width}-{theme}.png")); }
- restored.ClosePicker(); window.Close();
+ restored.ClosePicker();
+ var chip=view.GetVisualDescendants().OfType<Button>().Single(b=>b.DataContext is string text && text==secondTarget && b.IsVisible);
+ chip.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+ Assert(extract.Cards.Count==1 && extract.Card==selected.Name,"remove action uses the current drink");
+ extract.Pick(secondTarget);
+ window.Close();
 }
 File.WriteAllText(Path.Combine(root,"config/drink_policy.json"),"broken");
 var invalid=new DrinkSettingsViewModel(root);

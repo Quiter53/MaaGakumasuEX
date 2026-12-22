@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "agent"))
 from custom.produce.shop import ProduceShoppingAuto, ProduceHIFIntervalShoppingAuto
 from custom.produce.options import ProduceHIFChooseCourseAuto, ProduceHIFChooseClassAuto
-from custom.produce.events import ProduceChooseNIAEventAuto
+from custom.produce.events import ProduceChooseEventAuto, ProduceChooseNIAEventAuto
 from custom.produce.rewards import ProduceHIFChangeSourceAuto
 from custom.hif import read_hif_scores
 from custom.shop import parse_shop_price
@@ -163,8 +163,27 @@ class CultivationRegressionsTest(unittest.TestCase):
                   {"Da":[300,1000,120,80], "SP":True},
                   {"Vi":[500,1000,120,80], "SP":True}]
         health = {"current":28, "ratio":.85}
-        self.assertEqual("Vo", policy._choose_best_event("", health, 200, score, events)["name"])
+        self.assertEqual("Vi_SP", policy._choose_best_event("", health, 200, score, events)["name"])
         self.assertEqual("Da", policy._choose_best_event("ダンス", health, 200, score, events)["name"])
+        score["Vi"] = 2560
+        self.assertEqual("Vo", policy._choose_best_event("", health, 200, score, events)["name"])
+
+    def test_initial_and_nia_prefer_eligible_sp_over_normal_for_all_preferences(self):
+        # NIA schedule with Vo/Vi preferences, normal Vo and a single blue SP.
+        score = {"Vo": 406, "Da": 326, "Vi": 190, "max": 2600}
+        health = {"current": 35, "ratio": 35 / 41}
+        for policy in (ProduceChooseEventAuto(), ProduceChooseNIAEventAuto()):
+            for first, second, third in permutations(("Vo", "Vi", "Da")):
+                policy.first, policy.second = first, second
+                for flags in product((False, True), repeat=3):
+                    marked = dict(zip(("Vo", "Da", "Vi"), flags))
+                    events = [{a: [190+170*i, 1000, 1, 1], "SP": sp} for i, (a, sp) in enumerate(marked.items())]
+                    expected = next((a for a in (first, second, third) if marked[a]), first)
+                    selected = policy._choose_best_event("", health, 0, score, events)
+                    self.assertEqual(expected + ("_SP" if any(flags) else ""), selected["name"])
+                    self.assertEqual(next(e[expected] for e in events if expected in e), selected["box"])
+                low = {"current": 7, "ratio": .17}
+                self.assertEqual("rest", policy._choose_best_event("", low, 0, score, events)["name"])
 
     def test_mid_course_resume_uses_course_policy_not_fixed_class_attribute(self):
         context = self.course_context()

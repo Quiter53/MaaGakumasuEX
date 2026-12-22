@@ -13,7 +13,7 @@ from loguru import logger
 
 from .shop import ocr, drink_title, owned_detail_title
 from .card_visual import _load_card_catalog, normalize_card_name, intersection_over_union
-from .drink_policy import CATALOG, VINEGAR_ID, due, load_policy
+from .drink_policy import CATALOG, EXTRACT_ID, VINEGAR_ID, due, load_policy
 from .hand_identity import HandIdentityReader
 from .frame_geometry import same_card_slot, reference_frame
 from .cultivation_hud import numeric_rows_text
@@ -509,12 +509,18 @@ class BattleDrinkSession:
         self.inventory = {}
         self.last_log = None
         self.pending_card = None
+        self.extract_active = False
         self.inspection_streak = 0
         self.final_drain = False
         self.deferred = {}
         self.current_turn = None
         self.combo_enabled = False
         self.move_source = None
+
+    def card_submitted(self):
+        # Clearing a stale card lock or reselecting a card does not spend
+        # the effect. Only a confirmed play allows the next bottle.
+        self.extract_active = False
 
     def needs_card_name(self, context, image):
         """A configured named-card rule matters only for a held bottle."""
@@ -637,7 +643,7 @@ class BattleDrinkSession:
                 continue
             rule = None
             key = None
-            if VINEGAR_ID not in self.policy and (remaining == 1 or (all_opening and self.opening)):
+            if VINEGAR_ID not in self.policy and EXTRACT_ID not in self.policy and (remaining == 1 or (all_opening and self.opening)):
                 rule = {"timing": "opening"}
             else:
                 cached = self.inventory.get(index)
@@ -666,6 +672,9 @@ class BattleDrinkSession:
                 rule = self.policy[key]
             if key == VINEGAR_ID:
                 if not combo_fetch or move_picker is None:
+                    continue
+            elif key == EXTRACT_ID and rule["timing"] == "before_card":
+                if self.extract_active or not due(rule, card_name=card_name):
                     continue
             elif not due(rule, opening=self.opening, remaining=remaining, card_name=card_name):
                 continue
@@ -749,7 +758,10 @@ class BattleDrinkSession:
             logger.success(
                 f"已确认饮料消耗：{CATALOG[key]['jp'] if key else '当前饮料'}，持有数量 {len(slots)}→{len(after_slots)}，耗时 {time.monotonic() - drink_started:.2f} 秒"
             )
-            if rule["timing"] == "before_card" and remaining != 1:
+            if key == EXTRACT_ID and rule["timing"] == "before_card":
+                self.extract_active = True
+                self.pending_card = card_name
+            elif rule["timing"] == "before_card" and remaining != 1:
                 self.pending_card = card_name
             return True
         return False

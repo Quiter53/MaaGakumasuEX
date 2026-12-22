@@ -729,6 +729,11 @@
     "開始時",
     "開局使用"
   ],
+  "按实际出牌顺序触发，每次出牌只喝一瓶。末回合也只给目标牌。": [
+    "Use one bottle per matching play, in play order. Only listed cards trigger it, even on the final turn.",
+    "対象カードの使用順に、1回の使用につき1本飲みます。最終ターンも対象カードにのみ使います。",
+    "按實際出牌順序觸發，每次出牌只喝一瓶。末回合也只給目標牌。"
+  ],
   "指定卡牌前使用": [
     "Before a specific card",
     "指定カードの使用前",

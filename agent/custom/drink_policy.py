@@ -5,10 +5,13 @@ from pathlib import Path
 from functools import lru_cache
 from collections.abc import Mapping
 
+from .card_rules import name_key
+
 CATALOG = {row["id"]: row for row in json.loads(Path(__file__).with_name("drink_catalog.json").read_text(encoding="utf-8"))}
 POLICY_PATH = Path("config/drink_policy.json")
 TIMINGS = ("opening", "before_card", "last_turns")
 VINEGAR_ID = "767772"
+EXTRACT_ID = "340077"
 
 
 def defaults():
@@ -36,6 +39,13 @@ def normalize(document):
             raise ValueError(f"invalid timing: {key}")
         result[key]["timing"] = timing
         result[key]["card"] = str(value.get("card", ""))
+        if key == EXTRACT_ID:
+            legacy = result[key]["card"]
+            cards = value.get("cards", [legacy] if legacy else [])
+            if not isinstance(cards, list) or any(not isinstance(n, str) or not name_key(n) for n in cards):
+                raise ValueError("invalid extract targets")
+            # Immutable because load_policy returns shallow copies of cached rules.
+            result[key]["cards"] = tuple(dict.fromkeys(name_key(n) for n in cards))
         turns = value.get("turns", 1)
         if isinstance(turns, bool) or not isinstance(turns, int) or not 1 <= turns <= 99:
             raise ValueError(f"invalid turns: {key}")
@@ -61,6 +71,9 @@ def load_policy(path=None):
 def due(rule, *, opening=False, remaining=None, card_name=None):
     if rule["timing"] == "rule_combo":
         return False  # Requires a fresh hand decision; never final-turn draining.
+    if rule["timing"] == "before_card" and "cards" in rule:
+        # A configured extract must attach to a named play, even on turn one.
+        return bool(card_name and name_key(card_name) in rule["cards"])
     # Final turn is always the safety net, regardless of the configured timing.
     if remaining == 1:
         return True

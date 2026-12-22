@@ -27,8 +27,31 @@ public sealed class DrinkRuleViewModel : ObservableObject
     public bool IsOpeningTiming => !IsRuleTiming && Timing == 0;
     public bool IsCardTiming => !IsRuleTiming && Timing == 1;
     public bool IsTurnTiming => !IsRuleTiming && Timing == 2;
-    private string _card = "";
-    public string Card { get => _card; set { if(SetProperty(ref _card, value)) OnPropertyChanged(nameof(CardLabel)); } }
+    public bool IsExtract => Id == "340077";
+    private string[] _cards = [];
+    public IReadOnlyList<string> Cards => _cards;
+    public string Card
+    {
+        get => _cards.FirstOrDefault() ?? "";
+        set => SetCards(string.IsNullOrWhiteSpace(value) ? [] : [value]);
+    }
+    public void SetCards(IEnumerable<string> names)
+    {
+        var cards = names.DistinctBy(PlayCardPolicy.Key).ToArray();
+        if (cards.Any(n => string.IsNullOrWhiteSpace(n) || PlayCardPolicy.Key(n).Length == 0) || (!IsExtract && cards.Length > 1))
+            throw new InvalidDataException("饮料目标卡牌无效");
+        if (_cards.SequenceEqual(cards)) return;
+        _cards = cards;
+        OnPropertyChanged(nameof(Cards));
+        OnPropertyChanged(nameof(CardLabel));
+        OnPropertyChanged(nameof(Card));
+    }
+    public void Pick(string name)
+    {
+        if (IsExtract) SetCards(_cards.Append(name));
+        else Card = name;
+    }
+    public void Remove(string name) => SetCards(_cards.Where(n => n != name));
     public string CardLabel => string.IsNullOrEmpty(Card) ? "选择触发卡牌…" : Card;
     private decimal _turns = 1;
     public decimal Turns { get => _turns; set { if(value >= 1 && value <= 99 && value == decimal.Truncate(value)) SetProperty(ref _turns, value); } }
@@ -104,6 +127,12 @@ public sealed class DrinkSettingsViewModel : ObservableObject
                     Target=(bool?)rule?["target"] ?? (bool)item["target"]!, Timing=index,
                     Card=(string?)rule?["card"] ?? "", Turns=turns,
                     Thumbnail=LoadImage($"resource/base/image/produce/drinks/{id}.png") };
+                if (drink.IsExtract && rule?["cards"] is { } targets)
+                {
+                    if (targets is not JArray names || names.Any(n => n.Type != JTokenType.String))
+                        throw new InvalidDataException("饮料目标卡牌无效");
+                    drink.SetCards(names.Select(n => (string)n!));
+                }
                 drink.PropertyChanged += (_,e) => {
                     if(e.PropertyName is nameof(DrinkRuleViewModel.Target) or nameof(DrinkRuleViewModel.Timing) or nameof(DrinkRuleViewModel.Card) or nameof(DrinkRuleViewModel.Turns)) Save();
                     if(e.PropertyName == nameof(DrinkRuleViewModel.Target)) { NotifyFilters(); if(TargetFilter != 0) FilterDrinks(); }
@@ -153,7 +182,7 @@ public sealed class DrinkSettingsViewModel : ObservableObject
         OnPropertyChanged(nameof(PickerOpen)); OnPropertyChanged(nameof(PickerTitle));
     }
     public void ClosePicker() { _editing=null; OnPropertyChanged(nameof(PickerOpen)); }
-    public void ChooseCard(CardListCard card) { if(_editing != null) _editing.Card=card.Name; ClosePicker(); }
+    public void ChooseCard(CardListCard card) { _editing?.Pick(card.Name); ClosePicker(); }
     private void FilterCards()
     {
         var origins=new[]{"","none","idol","support"};
@@ -171,7 +200,12 @@ public sealed class DrinkSettingsViewModel : ObservableObject
         try
         {
             var rules=new JObject();
-            foreach(var d in Drinks) rules[d.Id]=new JObject { ["target"]=d.Target,["timing"]=d.IsRuleTiming?"rule_combo":new[]{"opening","before_card","last_turns"}[d.Timing], ["card"]=d.Card,["turns"]=(int)d.Turns };
+            foreach(var d in Drinks)
+            {
+                var rule = new JObject { ["target"]=d.Target,["timing"]=d.IsRuleTiming?"rule_combo":new[]{"opening","before_card","last_turns"}[d.Timing], ["card"]=d.Card,["turns"]=(int)d.Turns };
+                if (d.IsExtract && d.Cards.Count > 1) rule["cards"] = JArray.FromObject(d.Cards);
+                rules[d.Id] = rule;
+            }
             var document=new JObject { ["version"]=1,["drinks"]=rules };
             Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
             File.WriteAllText(_path+".tmp",document.ToString(),new System.Text.UTF8Encoding(false));

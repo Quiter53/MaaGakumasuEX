@@ -1,6 +1,7 @@
 using MFAAvalonia.Helper;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
+using Avalonia.VisualTree;
 using Microsoft.Extensions.DependencyInjection;
 using MFAAvalonia.Controls.Liquid;
 using MFAAvalonia.ViewModels.Pages;
@@ -32,9 +33,18 @@ public partial class DrinkSettingsView : UserControl
             Cards = cards,
             Image = c => c.Thumbnail,
             Title = vm.TitleFor(drink),
-            Initial = cards.FirstOrDefault(c => c.Name == drink.Card),
-            Confirm = card => drink.Card = card.Name,
+            Initial = drink.IsExtract ? null : cards.FirstOrDefault(c => c.Name == drink.Card),
+            Eligible = c => !drink.IsExtract || !drink.Cards.Any(n => PlayCardPolicy.Key(n) == PlayCardPolicy.Key(c.Name)),
+            ConfirmText = drink.IsExtract ? "添加目标卡" : "使用此卡",
+            Confirm = card => drink.Pick(card.Name),
         });
+    }
+
+    private void RemoveTarget(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button { DataContext: string name } button &&
+            button.FindAncestorOfType<ItemsControl>()?.DataContext is DrinkRuleViewModel { IsExtract: true } drink)
+            drink.Remove(name);
     }
 
     private void OpenRules(object? sender, RoutedEventArgs e) => LiquidNavigation.Navigate(LiquidPages.CardRules);

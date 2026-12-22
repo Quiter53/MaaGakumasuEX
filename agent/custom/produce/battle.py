@@ -42,6 +42,7 @@ class ProduceCardsAuto(CustomAction):
     CONFIRM_POLL_DELAY = 0.15  # 确认出牌、复核选中位置时的帧间隔
     NAME_RETRY_DELAY = 0.20  # 选中牌卡名 OCR 复读间隔
     FRAME_RECHECK_DELAY = 0.35  # 无牌/无可用牌跨帧复核与选中恢复的间隔
+    DRINK_TARGET_RECHECKS = 4
 
     @classmethod
     def _configured_post_play_delay(cls, raw):
@@ -93,6 +94,20 @@ class ProduceCardsAuto(CustomAction):
         self._state_reader = BattleStateReader()
         self._rule_state = {}
         self._hold_source = None
+        self._pending_rechecks = 0
+
+    def _recheck_drink_target(self, reason):
+        # Return to the outer loop for a new frame, including disconnect,
+        # modal and hand checks. Never reuse the pre-drink turn or slot.
+        self._held_hand_check = None
+        if self._pending_rechecks >= self.DRINK_TARGET_RECHECKS:
+            logger.warning(f"喝药后多帧仍未确认{reason}，解除「{self._drinks.pending_card}」锁定，按当前规则选牌")
+            self._drinks.pending_card = None
+            self._skip_named_drink_once = True
+            return False
+        self._pending_rechecks += 1
+        logger.debug(f"喝药后{reason}待确认，保留「{self._drinks.pending_card}」并重新观察 ({self._pending_rechecks}/{self.DRINK_TARGET_RECHECKS})")
+        return True
 
     def _play_candidate(self, context, image, candidates, detection=None):
         selected = self._choose_card(context, image, candidates, detection=detection)
@@ -101,6 +116,9 @@ class ProduceCardsAuto(CustomAction):
         if selected is not None:
             self._held_hand_check = None
             return self._play_a_card(context, selected["box"])
+        if self._pending_rechecks and self._drinks.pending_card and not self._auto_policy:
+            # A post-drink recheck is not evidence of a hand of held cards.
+            return True
         # Only skip after three fresh, agreeing hands consisting entirely of
         # held cards (including repeatedly observed finisher hints).
         if getattr(self, "_auto_policy", False):
@@ -302,7 +320,7 @@ class ProduceCardsAuto(CustomAction):
             reco_detail = context.run_recognition("ProduceRecognitionCards", image)
             detection = CardDetection.from_result(context, image, reco_detail)
             if reco_detail and reco_detail.hit:
-                if self._cards_in_flight(reco_detail.all_results or []):
+                if self._cards_in_flight(reco_detail.all_results or [], image):
                     if not self._wait_until_playable(context, require_hand_stable=True):
                         return not self._drink_error
                     continue
@@ -639,6 +657,9 @@ class ProduceCardsAuto(CustomAction):
         if session and hasattr(session, "turns"):
             remaining = session.turns.read(context, image)
             self._read_rule_state(context, image, remaining)
+            if session.pending_card and not self._auto_policy and remaining is None:
+                if self._recheck_drink_target("剩余回合"):
+                    return None
             allowed = []
             for candidate in candidates:
                 name = identify(candidate)
@@ -647,9 +668,12 @@ class ProduceCardsAuto(CustomAction):
                 else:
                     allowed.append(candidate)
             candidates = allowed
-            if self._held_until_late(session.pending_card, remaining):
+            if session.pending_card and self._held_until_late(session.pending_card, remaining):
+                logger.info(f"喝药后「{session.pending_card}」已不满足出牌条件，按当前规则重选，剩余回合={remaining}")
                 session.pending_card = None
             if not candidates:
+                if session.pending_card and not self._auto_policy:
+                    self._recheck_drink_target("可用手牌")
                 return None
         if session and session.pending_card and not self._auto_policy:
             pinned = [candidate for candidate in candidates if identify(candidate) == session.pending_card]
@@ -668,6 +692,9 @@ class ProduceCardsAuto(CustomAction):
                 if len(hinted) == 1:
                     candidates = hinted
                     logger.info(f"喝药后目标牌卡图待核实，点选后读取完整标题：{session.pending_card}")
+                elif hasattr(session, "turns"):
+                    if self._recheck_drink_target("目标牌位置"):
+                        return None
                 else:
                     logger.warning(f"喝药后未重新定位目标牌「{session.pending_card}」，解除旧目标，按当前可用牌继续出牌")
                     session.pending_card = None
@@ -1056,10 +1083,13 @@ class ProduceCardsAuto(CustomAction):
             if guard_active and self._held_until_late(name, remaining):
                 return self._defer_held_card(context, name, box, remaining)
             if self._drinks.pending_card and name != self._drinks.pending_card:
+                if guard_active and not self._auto_policy and self._recheck_drink_target("选中牌名称"):
+                    return True
                 logger.warning("喝药后目标牌名称未确认，解除旧目标；按当前已确认的选中牌继续")
                 self._drinks.pending_card = None
                 skip_named = True
             if self._drink_step(context, selected_frame, card_name=None if skip_named else name):
+                self._pending_rechecks = 0
                 self.start_time = time.time()
                 return not self._drink_error
             self._drinks.pending_card = None
@@ -1108,6 +1138,8 @@ class ProduceCardsAuto(CustomAction):
             self.start_time = time.time()
             return True
         self._combo.submitted(name)
+        if isinstance(getattr(self, "_drinks", None), BattleDrinkSession):
+            self._drinks.card_submitted()
         from custom.policy_experiment import current as experiment_session
 
         experiment = experiment_session(context)
@@ -1209,15 +1241,25 @@ class ProduceCardsAuto(CustomAction):
         return False
 
     @staticmethod
-    def _cards_in_flight(rows):
-        return any(
-            row.label in ("cards", "suggestions", "useless")
-            and float(row.score) >= 0.5
-            and 120 <= row.box[2] <= 260
-            and 180 <= row.box[3] <= 350
-            and 300 <= row.box[1] < 740
-            for row in rows
-        )
+    def _cards_in_flight(rows, image=None):
+        for row in rows:
+            x, y, w, h = row.box
+            if not (
+                row.label in ("cards", "suggestions", "useless")
+                and float(row.score) >= 0.5
+                and 120 <= w <= 260 and 180 <= h <= 350 and 300 <= y < 740
+            ):
+                continue
+            # The detector sometimes boxes the left half of the white card
+            # detail panel. Match its border and bottom, not just a fixed ROI.
+            if image is not None and abs(x - 90) <= 14 and abs(y + h - 820) <= 16:
+                from custom.battle_drinks import CardNameReader
+
+                title = CardNameReader._panel_title_roi(image)
+                if title and abs(x + 30 - title[0]) <= 10 and abs(y + 8 - title[1]) <= 10:
+                    continue
+            return True
+        return False
 
     def _wait_until_playable(self, context: Context, confirmation_count=1, *, require_hand_stable=False):
         """
@@ -1233,6 +1275,7 @@ class ProduceCardsAuto(CustomAction):
         count_playable = 0
         count_exit = 0
         previous_hand = None
+        previous_selection = None
         drink_recovery = confirmation_count > 1
         wait_deadline = time.monotonic() + (4 if drink_recovery else 30)
         while True:
@@ -1303,6 +1346,7 @@ class ProduceCardsAuto(CustomAction):
                 cancel = BattleDrinkSession._cancel_box(context, image)
                 if cancel:
                     count_playable = 0
+                    previous_hand = previous_selection = None
                     # During consumption, leave modal recovery to close_detail.
                     # On entry/resume we own this stale modal and must close it;
                     # merely waiting here previously made the close path dead.
@@ -1319,7 +1363,7 @@ class ProduceCardsAuto(CustomAction):
                     detail = context.run_recognition("ProduceRecognitionCards", image)
                     rows = list(detail.all_results or []) if detail and detail.hit else []
                     boxes = hand_boxes(rows)
-                    flying = self._cards_in_flight(rows)
+                    flying = self._cards_in_flight(rows, image)
                     selected = CardNameReader._panel_title_roi(image) is not None
                     empty = (
                         not boxes
@@ -1334,8 +1378,19 @@ class ProduceCardsAuto(CustomAction):
                         and len(boxes) == len(previous_hand)
                         and all(self._same_selected_box(a, b) for a, b in zip(boxes, previous_hand))
                     )
-                    previous_hand = boxes if (boxes or empty) and not flying and not selected else None
-                    if flying or selected or not stable:
+                    # A failed confirmation can leave a real hand card raised.
+                    # Release only to the normal chooser, never click from here.
+                    raised = [b for b in boxes if CardNameReader._selected_badge(image, b)] if selected and not flying else []
+                    selection = (image, raised[0]) if len(raised) == 1 else None
+                    if selected:
+                        stable = stable and previous_selection and selection and CardNameReader.same_selection(
+                            *previous_selection, *selection
+                        )
+                    elif previous_selection:
+                        stable = False
+                    previous_selection = selection
+                    previous_hand = boxes if (boxes or empty) and not flying and (not selected or selection) else None
+                    if flying or not stable:
                         time.sleep(self.SELECTION_POLL_DELAY)
                         continue
                 count_playable += 1
@@ -1343,6 +1398,7 @@ class ProduceCardsAuto(CustomAction):
                     return True
             else:
                 count_playable = 0
+                previous_hand = previous_selection = None
 
             if drink_recovery:
                 # Some drinks open a required card-transfer selector. Resolve

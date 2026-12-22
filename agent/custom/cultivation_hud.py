@@ -93,21 +93,35 @@ def health_line_rows(rows):
     return [row for row in rows if same_line(row)]
 
 
+def _hud_rows(context, image, roi, *, only_rec):
+    detail = context.run_recognition(
+        "ProduceRecognitionPoint", image,
+        pipeline_override={"ProduceRecognitionPoint": {
+            "recognition": "OCR", "roi": roi, "expected": [r".*"], "only_rec": only_rec, "order_by": "Horizontal",
+        }},
+    )
+    return list(detail.filtered_results or []) if detail and detail.hit else []
+
+
 def read_hud_line(context, image, roi, *, fraction=False):
     """Read one numeric line; preserve uncertainty rather than invent a value."""
     if not reference_frame(image):
         logger.debug(f"HUD 未读取：截图尺寸不符，shape={getattr(image, 'shape', None)}，roi={roi}")
         return None
-    detail = context.run_recognition(
-        "ProduceRecognitionPoint", image,
-        pipeline_override={"ProduceRecognitionPoint": {
-            "recognition": "OCR", "roi": roi, "expected": [r".*"], "only_rec": not fraction, "order_by": "Horizontal",
-        }},
-    )
-    rows = list(detail.filtered_results or []) if detail and detail.hit else []
+    rows = _hud_rows(context, image, roi, only_rec=not fraction)
     if fraction:
         rows = health_line_rows(rows)
     text = numeric_rows_text(rows, fraction=fraction)
+    # Schedule points are normally read from a fixed crop. If the whitespace
+    # around short numbers hurts confidence, detect the digits independently
+    # on this frame. Never accept the weak reading alone or change shop OCR.
+    if text is None and not fraction and roi == SCHEDULE_POINTS_ROI and len(rows) == 1:
+        hint = numeric_rows_text(rows, min_score=0.85)
+        if re.fullmatch(r"[0-9]+", hint or ""):
+            detected = _hud_rows(context, image, roi, only_rec=False)
+            if numeric_rows_text(detected, min_score=0.85) == hint:
+                logger.debug(f"日程 P 点数检测复核一致：{hint}")
+                return hint
     if text is None:
         logger.debug(f"HUD 未读取：roi={roi}，OCR={[(r.text, r.score) for r in rows]}")
         return None

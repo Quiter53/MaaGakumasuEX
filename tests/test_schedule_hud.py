@@ -29,6 +29,33 @@ def test_schedule_points_excludes_icons_and_adjacent_rows():
     assert ctx.run_recognition.call_args.kwargs["pipeline_override"]["ProduceRecognitionPoint"]["roi"] == [328, 104, 114, 38]
 
 
+@pytest.mark.parametrize("second,score,expected", [
+    ("220", .999, 220), ("220", .884112, 220), ("220", .85, 220), ("220", .849, None), ("22", .999, None),
+    ("2 20", .999, None), ("0", .999, None), ("220/41", .999, None),
+])
+def test_schedule_faint_points_need_matching_detected_digits(second, score, expected):
+    ctx = Mock()
+    ctx.run_recognition.side_effect = [
+        NS(hit=True, filtered_results=[NS(text="220", score=.881475)]),
+        NS(hit=True, filtered_results=[NS(text=second, score=score)]),
+    ]
+    assert read_points(ctx, np.zeros((1280, 720, 3), np.uint8)) == expected
+    calls = ctx.run_recognition.call_args_list
+    assert [c.kwargs["pipeline_override"]["ProduceRecognitionPoint"]["only_rec"] for c in calls] == [True, False]
+    assert calls[0].args[1] is calls[1].args[1]
+
+
+@pytest.mark.parametrize("roi,text,score", [
+    ([328, 94, 122, 42], "220", .88), ([328, 104, 114, 38], "220", .62),
+    ([328, 104, 114, 38], "2 20", .88), ([328, 104, 114, 38], "22O", .89),
+])
+def test_no_relaxation_of_shop_or_ambiguous_points(roi, text, score):
+    ctx = Mock()
+    ctx.run_recognition.return_value = NS(hit=True, filtered_results=[NS(text=text, score=score)])
+    assert read_points(ctx, np.zeros((1280, 720, 3), np.uint8), roi) is None
+    ctx.run_recognition.assert_called_once()
+
+
 @pytest.mark.parametrize("health,points", [(None, 300), ({"current": 17, "max": 30, "ratio": 17/30}, None)])
 def test_schedule_unknown_value_cannot_make_a_decision(health, points):
     ctx = Mock()

@@ -19,6 +19,7 @@ from maa import pipeline
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--fixtures', type=Path, required=True)
+    parser.add_argument('--selected', type=Path, help='Lab card_rules/stuck-game.png with a selected trouble card')
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
     reader = MaaOCR(ROOT / 'assets/resource/base')
@@ -93,7 +94,27 @@ def main():
          patch('custom.produce.battle.time.sleep'):
         assert action.run(ctx, NS(custom_action_param='{"post_play_delay":0}'))
     assert len(selected) == 1 and ctx.captures == 6
-    args.output.write_text(json.dumps({'passed': True, 'captures': ctx.captures, 'inputs_sent': 0}), encoding='utf-8')
+    report = {'passed': True, 'captures': ctx.captures, 'inputs_sent': 0}
+    if args.selected:
+        from custom.battle_drinks import CardNameReader
+        from custom.hand_identity import hand_boxes
+
+        frame = load(args.selected.resolve())
+        ctx = Context()
+        ctx.frames = iter([frame, frame.copy()])
+        detail = ctx.run_recognition('ProduceRecognitionCards', frame)
+        assert ctx.run_recognition('ProduceRecognitionSkipRound', frame).hit
+        assert CardNameReader._panel_title_roi(frame) is not None
+        boxes = hand_boxes(detail.all_results)
+        badges = [b for b in boxes if CardNameReader._selected_badge(frame, b)]
+        print('Selected frame', boxes, 'badges', badges, 'raw flight', action._cards_in_flight(detail.all_results))
+        assert not action._cards_in_flight(detail.all_results, frame)
+        with patch.object(action, '_rule_preset', return_value={'rules': []}), \
+             patch('custom.produce.battle.time.sleep'):
+            assert action._wait_until_playable(ctx, require_hand_stable=True)
+        assert ctx.captures == 2
+        report['selection_captures'] = ctx.captures
+    args.output.write_text(json.dumps(report), encoding='utf-8')
     print('Delayed follow-up animation rejected by actual battle loop; stable hand accepted; inputs=0')
 
 

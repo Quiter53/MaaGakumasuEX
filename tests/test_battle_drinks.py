@@ -18,6 +18,47 @@ def row(text, score=.99, box=(30,65,40,40)):
 
 
 class DrinkPolicyTests(unittest.TestCase):
+    def test_extract_targets_upgrade_legacy_and_ignore_list_order(self):
+        for data in ({"card": "届いて！"}, {"card": "届いて！", "cards": ["びしっとキメ顔", "届いて！"]}):
+            rule = normalize({"drinks": {"340077": {"timing": "before_card", **data}}})["340077"]
+            self.assertTrue(due(rule, card_name="届いて！＋", remaining=3))
+            self.assertFalse(due(rule, remaining=1))
+            self.assertFalse(due(rule, card_name="眠気", remaining=1))
+            self.assertTrue(due(rule, card_name="届いて！", remaining=1))
+        self.assertTrue(due(rule, card_name="びしっとキメ顔+", remaining=3))
+        for invalid in ("届いて！", [None], [""]):
+            with self.assertRaises(ValueError):
+                normalize({"drinks": {"340077": {"timing": "before_card", "cards": invalid}}})
+
+    def test_two_extracts_are_spent_on_two_plays_in_hand_order_even_on_final_turn(self):
+        policy = normalize({"drinks": {"340077": {"timing": "before_card",
+                            "card": "届いて！", "cards": ["届いて！", "びしっとキメ顔"]}}})
+        session = BattleDrinkSession(policy=policy)
+        frame = np.zeros((1280,720,3),np.uint8)
+        frame[1100:1165,400:580] = (20,150,250)
+        ctx = Mock()
+        ctx.tasker.stopping = False
+        ctx.tasker.controller.post_screencap.return_value.wait.return_value.get.return_value = frame
+        ctx.run_recognition.return_value = NS(hit=True, best_result=NS(box=[400,1100,180,65]), filtered_results=[], all_results=[])
+        def prepare(slots, card=None, after=None):
+            for i in slots:
+                session.inventory[i] = (signature(frame, session.SLOT_ROIS[i]), "340077")
+            with patch.object(session, "occupied", side_effect=[slots, after]), patch("custom.battle_drinks.time.sleep"), \
+                 patch("custom.battle_drinks.owned_detail_title", return_value=CATALOG["340077"]["jp"]):
+                return session.prepare(ctx, frame, Mock(return_value=True), remaining=1, card_name=card)
+        self.assertFalse(prepare([0,1]))
+        self.assertFalse(prepare([0,1], "眠気"))
+        self.assertTrue(prepare([0,1], "びしっとキメ顔", [0]))
+        self.assertEqual("びしっとキメ顔", session.pending_card)
+        self.assertFalse(prepare([0], "びしっとキメ顔"))
+        session.pending_card = None
+        self.assertFalse(prepare([0], "届いて！"))
+        self.assertEqual(2, ctx.tasker.controller.post_click.call_count)
+        session.card_submitted()
+        self.assertTrue(prepare([0], "届いて！", []))
+        self.assertEqual("届いて！", session.pending_card)
+        self.assertEqual(4, ctx.tasker.controller.post_click.call_count)
+
     def test_defaults_and_coverage(self):
         rules=defaults()
         self.assertEqual(28,len(rules))

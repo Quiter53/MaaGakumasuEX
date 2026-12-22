@@ -40,7 +40,6 @@ class ProduceChooseEventBase(CustomAction):
     CLICK_DELAY = 0.5
     ACTION_DELAY = 3.0
     PREFERENCE_LIST = ["Da", "Vi", "Vo"]
-    FIRST_NEAR_FULL_RATIO = 0.85
     ATTR_STOP_RATIO = 0.8
     LOW_HEALTH_RATIO = 0.2
     LOW_HEALTH_VALUE = 8
@@ -73,7 +72,8 @@ class ProduceChooseEventBase(CustomAction):
         health_data = self._get_health(context, image)
         points = self._get_current_points(context, image)
         if health_data is None or points is None:
-            logger.warning("日程体力或 P 点数尚未读清，交回场景识别，不执行选择")
+            missing = "和".join(k for k, v in (("体力", health_data), ("P 点数", points)) if v is None)
+            logger.warning(f"日程{missing}尚未读清，交回场景识别，不执行选择")
             return False
         score = self._get_current_score(context, image) or {"Vo": 0, "Da": 0, "Vi": 0, "max": 1}
         events = self._get_available_events(context, image)
@@ -139,11 +139,9 @@ class ProduceChooseEventBase(CustomAction):
             dict: {"name": str, "box": [x, y, w, h], "run_task": str}，None表示无事件可选
         """
         max_score = score.get("max", 1)
-        first_ratio = score.get(self.first, 0) / max_score if max_score > 0 else 0
-        second_ratio = score.get(self.second, 0) / max_score if max_score > 0 else 0
-        is_first_near_full = first_ratio >= self.FIRST_NEAR_FULL_RATIO
-        is_first_stopped = first_ratio >= self.ATTR_STOP_RATIO
-        is_second_stopped = second_ratio >= self.ATTR_STOP_RATIO
+
+        def stopped(attr):
+            return max_score > 0 and score.get(attr, 0) >= max_score * self.ATTR_STOP_RATIO
 
         # 0. 低体力处理
         current_health = health_data["current"] if health_data else 0
@@ -162,33 +160,30 @@ class ProduceChooseEventBase(CustomAction):
         if suggestion_attr:
             event = self._find_attr_event(events, suggestion_attr)
             if event:
+                logger.info(f"按老师建议选择 {suggestion_attr}，优先于课程排序")
                 return self._make_event(suggestion_attr, event)
 
-        # 2. SP（第一属性，仅当属性未达80%时）
-        if not is_first_stopped:
-            event = self._find_attr_event(events, self.first, need_sp=True)
+        # 2. 先查完所有未达停止线的 SP，再比较普通课。偏好仅决定同档先后。
+        for attr in dict.fromkeys((self.first, self.second, "Vo", "Da", "Vi")):
+            if stopped(attr):
+                continue
+            event = self._find_attr_event(events, attr, need_sp=True)
             if event:
-                return self._make_event(f"{self.first}_SP", event)
+                return self._make_event(f"{attr}_SP", event)
 
-        # 3. SP（第二属性，仅当属性未达80%时）
-        if not is_second_stopped:
-            event = self._find_attr_event(events, self.second, need_sp=True)
-            if event:
-                return self._make_event(f"{self.second}_SP", event)
-
-        # 钩子：SP之后、属性课程之前的额外优先事件（NIA的"营业"）
+        # 3. SP之后、普通课程之前的额外优先事件（NIA的"工作"）
         extra = self._choose_extra_before_attrs(events)
         if extra:
             return extra
 
         # 4. 第一属性课程（属性未达80%时）
-        if not is_first_stopped:
+        if not stopped(self.first):
             event = self._find_attr_event(events, self.first, need_sp=False)
             if event:
                 return self._make_event(self.first, event)
 
-        # 5. 第二属性课程（第一属性停止或快满时，且第二属性未达80%）
-        if (is_first_stopped or is_first_near_full) and not is_second_stopped:
+        # 5. 第二属性课程（第一属性已停止，且第二属性未达80%）
+        if stopped(self.first) and not stopped(self.second):
             event = self._find_attr_event(events, self.second, need_sp=False)
             if event:
                 return self._make_event(self.second, event)
@@ -217,7 +212,7 @@ class ProduceChooseEventBase(CustomAction):
         if extra:
             return extra
 
-        # 9. SP（其他属性）
+        # 9. 没有其他事件时，保留第三属性已达停止线的 SP 作为保底。
         for attr in ["Vo", "Da", "Vi"]:
             if attr not in [self.first, self.second]:
                 event = self._find_attr_event(events, attr, need_sp=True)
@@ -392,14 +387,13 @@ class ProduceChooseEventAuto(ProduceChooseEventBase):
     选择优先级顺序（从高到低）：
     1. 低体力保护：体力 < 20% 或体力值 < 8时，优先外出恢复体力，其次休息
     2. 老师建议：根据OCR结果匹配Vo/Da/Vi属性关键词
-    3. SP课程（第一属性，仅当该属性分数占比 < 80%时）
-    4. SP课程（第二属性，仅当该属性分数占比 < 80%时）
-    5. 第一属性课程（仅当该属性分数占比 < 80%时）
-    6. 第二属性课程（仅当第一属性分数占比 >= 85%时，且第二属性占比 < 80%）
-    7. 交谈/活动：优先交谈消耗points商店购物（需points >= 100），不满足则活动获得points
-    8. 上课：提升Vo/Da/Vi
-    9. 外出：恢复体力
-    10. SP课程（非第一/第二属性）
+    3. 按第一、第二、第三属性依次检查未达 80% 的 SP 课程
+    4. 第一属性未达 80% 时优先选择该属性普通课
+    5. 第一属性达 80% 后改选未达 80% 的第二属性普通课
+    6. 交谈/活动：优先交谈消耗points商店购物（需points >= 100），不满足则活动获得points
+    7. 上课：提升Vo/Da/Vi
+    8. 外出：恢复体力
+    9. 第三属性已达停止线的 SP 课程
     保底：以上均未命中时，从剩余事件中任选一个
     """
 
@@ -440,15 +434,14 @@ class ProduceChooseNIAEventAuto(ProduceChooseEventBase):
     选择优先级顺序（从高到低）：
     1. 低体力保护：体力 < 20% 或体力值 < 8时，优先外出恢复体力，其次休息
     2. 老师建议：根据OCR结果匹配Vo/Da/Vi属性关键词
-    3. SP课程（第一属性，仅当该属性分数占比 < 80%时）
-    4. SP课程（第二属性，仅当该属性分数占比 < 80%时）
-    5. 营业：获得score
-    6. 第一属性课程（仅当该属性分数占比 < 80%时）
-    7. 第二属性课程（仅当第一属性分数占比 >= 85%时，且第二属性占比 < 80%）
-    8. 交谈/活动：优先交谈消耗points商店购物（需points >= 100），不满足则活动获得points
-    9. 外出：恢复体力
-    10. 指导
-    11. SP课程（非第一/第二属性）
+    3. 按第一、第二、第三属性依次检查未达 80% 的 SP 课程
+    4. 工作
+    5. 第一属性课程（仅当该属性分数占比 < 80%时）
+    6. 第二属性课程（仅当第一属性分数占比 >= 80%时，且第二属性占比 < 80%）
+    7. 交谈/活动：优先交谈消耗points商店购物（需points >= 100），不满足则活动获得points
+    8. 外出：恢复体力
+    9. 指导
+    10. 第三属性已达停止线的 SP 课程
     保底：以上均未命中时，从剩余事件中任选一个
     """
 
