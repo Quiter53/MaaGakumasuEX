@@ -168,6 +168,24 @@ class CultivationRegressionsTest(unittest.TestCase):
         score["Vi"] = 2560
         self.assertEqual("Vo", policy._choose_best_event("", health, 200, score, events)["name"])
 
+    def test_nia_only_guidance_precedes_rest_but_mixed_days_keep_their_order(self):
+        policy = ProduceChooseNIAEventAuto()
+        policy.first, policy.second = "Da", "Vi"
+        score = dict(Vo=613, Da=1547, Vi=492, max=2600)
+        guide = {"指导": [292, 939, 136, 120]}
+        low = dict(current=8, ratio=8 / 45)
+        for hp in (low, dict(current=0, ratio=0), dict(current=29, ratio=29 / 45)):
+            for allow_rest in (True, False):
+                choice = policy._choose_best_event("", hp, 0, score, [guide], allow_rest)
+                self.assertEqual(choice, dict(name="指导", box=guide["指导"], run_task="ProduceGuideEntry"))
+        chat = {"交谈": [128, 938, 138, 120]}
+        outing = {"外出": [455, 938, 139, 123]}
+        mixed = [chat, guide, outing]
+        self.assertEqual("外出", policy._choose_best_event("", low, 485, score, mixed)["name"])
+        self.assertEqual("rest", policy._choose_best_event("", low, 0, score, mixed)["name"])
+        healthy = dict(current=22, ratio=22 / 36)
+        self.assertEqual("交谈", policy._choose_best_event("", healthy, 485, score, mixed)["name"])
+
     def test_initial_and_nia_prefer_eligible_sp_over_normal_for_all_preferences(self):
         # NIA schedule with Vo/Vi preferences, normal Vo and a single blue SP.
         score = {"Vo": 406, "Da": 326, "Vi": 190, "max": 2600}

@@ -431,6 +431,7 @@ class ProduceChooseNIAEventAuto(ProduceChooseEventBase):
     """
     自动选择NIA培育事件。
 
+    仅有特别指导时直接进入。多选日程沿用以下顺序。
     选择优先级顺序（从高到低）：
     1. 低体力保护：体力 < 20% 或体力值 < 8时，优先外出恢复体力，其次休息
     2. 老师建议：根据OCR结果匹配Vo/Da/Vi属性关键词
@@ -470,6 +471,12 @@ class ProduceChooseNIAEventAuto(ProduceChooseEventBase):
         "指导": "ProduceGuideEntry",
         "工作": "ProduceWorkEntry",
     }
+
+    def _choose_best_event(self, suggestion, health_data, points, score, events, allow_rest=True):
+        if len(events) == 1 and set(events[0]) == {"指导"}:
+            logger.info("NIA 日程只有特别指导，直接进入")
+            return self._make_event("指导", events[0]["指导"])
+        return super()._choose_best_event(suggestion, health_data, points, score, events, allow_rest)
 
     def _choose_extra_before_attrs(self, events: list) -> Optional[dict]:
         """营业：获得score"""

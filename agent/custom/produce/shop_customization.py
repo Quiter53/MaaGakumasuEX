@@ -423,7 +423,10 @@ class CustomizationSession:
         """Special guidance owns two card slots, no refresh or drink actions."""
         self.guidance = True
         try:
-            if not self.rules or self.shop._visit_state(self.context).get("custom_blocked"):
+            if not self.rules:
+                logger.info("特别指导未启用自动自定义或未配置目标卡，退出指导")
+                return
+            if self.shop._visit_state(self.context).get("custom_blocked"):
                 return
             _, initial = self.stable()
             if initial["stage"] == "menu":
@@ -434,6 +437,14 @@ class CustomizationSession:
             # A complete scan includes distinct physical copies in list order.
             # Missing/capped/already-satisfied targets are not pending jobs.
             jobs = self.scan() if page["quota"] > 0 else []
+            if not jobs:
+                if not page["quota"]:
+                    logger.info("特别指导名额已用完，退出指导")
+                elif self.scan_incomplete:
+                    logger.info("特别指导有卡牌未读清，未确认可自定义的目标卡，退出指导")
+                else:
+                    logger.info("特别指导扫描完成，没有需要自定义的目标卡，退出指导")
+                return
             for job in jobs:
                 if page["quota"] == 0:
                     break

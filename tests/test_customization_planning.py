@@ -220,6 +220,17 @@ def test_guidance_skips_capped_and_missing_and_resumes_existing_counts():
     assert game.quota == 1
 
 
+def test_guidance_missing_every_target_exits_without_spending_or_substituting():
+    game = ShopGame(10000)
+    del game.cards["仕切り直し"]
+    game.rules = [game.rules[1]]
+    before = deepcopy(game.cards)
+    guidance(game)
+    assert game.events == [] and game.points == 10000 and game.quota == 2
+    assert game.cards == before
+    assert not GuidanceCustomizationState._visit_state(game.ctx).get("custom_blocked")
+
+
 def test_guidance_zero_quota_and_disabled_policy_spend_nothing():
     for disabled in (False, True):
         game = ShopGame(10000, quota=0 if not disabled else 2)
