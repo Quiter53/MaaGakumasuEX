@@ -194,8 +194,13 @@
       "param": {}
     },
     "action": {
-      "type": "DoNothing",
-      "param": {}
+      "type": "Custom",
+      "param": {
+        "custom_action": "ProduceGuideCustomizeAuto",
+        "custom_action_param": {
+          "mode": "reset"
+        }
+      }
     },
     "post_wait_freezes": 200,
     "next": [

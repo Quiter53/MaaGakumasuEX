@@ -468,6 +468,92 @@ def test_disabled_or_unknown_entry_is_not_clicked_or_treated_as_completed(enable
     assert obj.click.call_count == 1  # Only select the card; never its dim entry.
 
 
+def test_guidance_direct_entry_and_delayed_menu_round_trip():
+    from custom.produce.shop import GuidanceCustomizationState, ProduceGuideCustomizeAuto
+    from test_shop_recovery_contracts import context
+
+    ctx = context()
+    pipeline = json.loads((ROOT / "assets/resource/base/pipeline/ProduceNIA.json").read_text("utf-8"))
+    action = ProduceGuideCustomizeAuto()
+    state = GuidanceCustomizationState._visit_state
+    state(ctx, active=False, custom_blocked=True, custom_pending=True)
+
+    def invoke(name):
+        param = pipeline[name]["action"]["param"]
+        assert param["custom_action"] == "ProduceGuideCustomizeAuto"
+        return action.run(ctx, SimpleNamespace(custom_action_param=json.dumps(param.get("custom_action_param", {}))))
+
+    # Direct entry skips the optional Start node. Resume must never reset a
+    # pending debit, even when arriving through the same list after a delay.
+    assert invoke("ProduceGuideEntry")
+    assert state(ctx) == dict(active=True, custom_blocked=False, custom_pending=False)
+    listing = dict(stage="list", name=None, guidance=True, quota=1, back=[586, 1064, 120, 44])
+    card = dict(listing, name="幸せのおまじない", upgraded=True, open_enabled=True, open=[250, 1070, 215, 32])
+    before = menu()
+    selected = deepcopy(before)
+    selected["options"][0]["selected"] = True
+    after = menu(remaining=(2, 1, 1), total=2)
+    final = dict(listing, quota=0)
+    cell = dict(box=[82, 567, 116, 116], name_key=card["name"])
+    job = target(counts=[1, 0, 0])
+    def scan(session, wanted=None):
+        if wanted is None:
+            return [dict(target=job)]
+        return job, session.open_card(cell)[1]
+
+    pages = (
+        [None] * 5 + [listing] * 4 + [listing] * 2 + [card] * 2
+        + [card] * 5 + [before] * 4 + [before] * 3 + [selected] * 2
+        + [after] * 4 + [after] * 5 + [final] * 3
+    )
+    image = np.zeros((1280, 720, 3), np.uint8)
+    ctx.tasker.controller.post_screencap.return_value.wait.return_value.get.return_value = image
+    with (
+        patch("time.sleep"),
+        patch("custom.produce.shared._detect_disconnect_screen", return_value=False),
+        patch.object(c, "targets", return_value=[job]),
+        patch.object(c, "read_page", side_effect=pages),
+        patch.object(c, "receipt", return_value=None),
+        patch.object(CustomizationSession, "scan", scan),
+        patch("custom.produce.shop_customization.selected_card_box_matches", side_effect=[False, False, True, True, True]),
+        patch.object(GuidanceCustomizationState, "_recognize_points", side_effect=[119, 119, 79, 79]),
+    ):
+        assert invoke("ProduceGuideFlag")
+    clicks = ctx.tasker.controller.post_click.call_args_list
+    assert [call.args for call in clicks] == [(140, 625), (357, 1086), (137, 942), (520, 1157), (235, 1157)]
+    assert not state(ctx)["custom_pending"] and not state(ctx)["custom_blocked"]
+    assert pipeline["ProduceGuideFlag"]["next"][-1] == "ProduceGuideExit"
+    assert pipeline["ProduceGuideExit"]["next"] == ["ProduceGuideDone"]
+    assert invoke("ProduceGuideDone") and not state(ctx)["active"]
+    state(ctx, active=True, custom_pending=True, custom_blocked=True)
+    with patch("custom.produce.shared._detect_disconnect_screen", return_value=False), patch.object(c, "read_page", return_value=final):
+        assert invoke("ProduceGuideResumeFlag")
+    assert state(ctx)["custom_pending"] and state(ctx)["custom_blocked"]
+    assert ctx.tasker.controller.post_click.call_count == 5
+
+
+@pytest.mark.parametrize("visible_back", [True, False])
+def test_interval_list_never_resumes_guidance_from_background_exit(visible_back):
+    from custom.reco.hif import ProduceGuideCustomization
+    from test_shop_recovery_contracts import context
+
+    # Recorded HIF list frame 5: the dimmed shop exit survives OCR.
+    labels = [
+        ("終了", [637, 1065, 61, 36]),
+        ("カスタマイズ", [437, 1144, 171, 32]),
+        ("カスタマイズ可能スキルカードあと2枚", [180, 1079, 359, 24]),
+    ]
+    if visible_back:
+        labels.append(("もどる", [195, 1141, 89, 37]))
+    ctx = context()
+    image = np.zeros((1280, 720, 3), np.uint8)
+    rows = [SimpleNamespace(text=t, box=b, score=.99) for t, b in labels]
+    with patch.object(c, "ocr", return_value=rows):
+        assert ProduceGuideCustomization().analyze(ctx, SimpleNamespace(image=image)) is None
+        if visible_back:
+            assert c.read_page(ctx, image)["back"] == labels[-1][1]
+
+
 def test_guidance_list_exit_distinguishes_it_from_interval_list():
     from custom.produce.shop import GuidanceCustomizationState
     from custom.reco.hif import ProduceGuideCustomization, ProduceHIFCustomization

@@ -160,21 +160,25 @@ def read_page(context, image, *, guidance=False):
     bottom = rows(context, image, footer)
     back = unique_control(bottom, "一覧に戻る")
     list_back = unique_control(bottom, "もどる")
-    guide_exit = unique_control(bottom, "終了")
+    # A shop's dimmed exit stays visible behind the card list. Only a
+    # foreground exit on the same row as Customize belongs to guidance.
+    guide_exit = None
     open_button = unique_control(bottom, "カスタマイズ")
     quota_pattern = r"カスタマイズ可能(?:スキルカード|枚数)あと(\d+)枚" if guidance else r"カスタマイズ可能スキルカードあと(\d+)枚"
     quota = count(bottom, quota_pattern)
-    if guidance and not back and not list_back:
+    if guidance and not back and not list_back and open_button and quota is not None:
+        x, y, w, h = open_button
+        exit_label = unique_control(bottom, "終了")
+        if exit_label and abs(exit_label[1] + exit_label[3] / 2 - y - h / 2) <= 20:
+            guide_exit = exit_label
         # The exit icon can be read as a standalone X. Accept the existing
         # exit template only alongside a verified quota and centered button.
-        if not guide_exit and open_button and quota is not None:
-            x, y, w, h = open_button
-            if 300 <= x + w / 2 <= 420 and 1040 <= y + h / 2 <= 1110:
-                detail = context.run_recognition("ProduceGuideExit", image)
-                if detail and detail.hit and detail.best_result:
-                    box = list(detail.best_result.box)
-                    if box[0] >= 540 and abs(box[1] + box[3] / 2 - y - h / 2) <= 20:
-                        guide_exit = box
+        if not guide_exit and 300 <= x + w / 2 <= 420 and 1040 <= y + h / 2 <= 1110:
+            detail = context.run_recognition("ProduceGuideExit", image)
+            if detail and detail.hit and detail.best_result:
+                box = list(detail.best_result.box)
+                if box[0] >= 540 and abs(box[1] + box[3] / 2 - y - h / 2) <= 20:
+                    guide_exit = box
         list_back = guide_exit
     if not (back or (list_back and open_button and quota is not None)):
         return None

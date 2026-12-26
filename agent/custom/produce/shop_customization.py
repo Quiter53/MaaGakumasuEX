@@ -57,11 +57,22 @@ class CustomizationSession:
         self.context.tasker.controller.post_click(x + w // 2, y + h // 2).wait()
         time.sleep(0.25)
 
-    def stable(self, stage=None, name=None):
+    def stable(self, stage=None, name=None, *, card_box=None, option_index=None):
         previous = None
-        for _ in range(5):
+        for _ in range(12 if self.guidance else 5):
             image = self.capture()
             page = self.read_page(image)
+            # A stable old selection can linger while the new card/option
+            # animates in. Wait for the requested state without clicking again.
+            if self.guidance and page:
+                if page["stage"] == "list" and not page.get("guidance"):
+                    page = None
+                elif card_box is not None and not selected_card_box_matches(image, card_box):
+                    page = None
+                elif option_index is not None:
+                    options = page.get("options", [])
+                    if option_index >= len(options) or not options[option_index]["selected"]:
+                        page = None
             if page and (stage is None or page["stage"] == stage) and (name is None or page["name"] == name):
                 signature = {k: v for k, v in page.items() if k not in ("back", "open", "execute")}
                 if signature == previous:
@@ -70,7 +81,8 @@ class CustomizationSession:
             else:
                 previous = None
             time.sleep(0.15)
-        raise InterruptedError("自定义页面未稳定")
+        expected = {"list": "选卡列表", "menu": "卡牌菜单"}.get(stage, "列表或菜单")
+        raise InterruptedError(f"自定义页面未稳定，等待{expected}")
 
     def grid(self):
         image, page = self.stable("list")
@@ -152,7 +164,7 @@ class CustomizationSession:
 
     def open_card(self, cell):
         self.click(cell["box"])
-        image, page = self.stable("list")
+        image, page = self.stable("list", card_box=cell["box"])
         if not selected_card_box_matches(image, cell["box"]):
             raise InterruptedError("选中卡牌位置未确认")
         if cell["name_key"] and page["name"] and cell["name_key"] != page["name"]:
@@ -266,7 +278,7 @@ class CustomizationSession:
         option = menu["options"][index]
         logger.info(f"开始自定义：{target['name']}，选项 {index + 1}")
         self.click(option["box"])
-        image, selected = self.stable("menu", target["key"])
+        image, selected = self.stable("menu", target["key"], option_index=index)
         current_points = self.shop._recognize_points(self.context, image) if self.guidance else self.balance
         if (
             vision.next_purchase(target, selected, current_points) != ("buy", index)
