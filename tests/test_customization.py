@@ -14,6 +14,29 @@ from custom import customization as c
 from custom.produce.shop_customization import CustomizationSession
 
 
+@pytest.mark.parametrize("quota,exit_x,expected", [(2, 586, True), (None, 586, False), (2, 150, False)])
+def test_nia_guidance_footer_requires_quota_and_aligned_right_exit(quota, exit_x, expected):
+    ctx = Mock()
+    frame = np.zeros((1280, 720, 3), np.uint8)
+    ctx.run_recognition.return_value = SimpleNamespace(hit=True, best_result=SimpleNamespace(box=[exit_x, 1064, 120, 44]))
+    labels = [("→カスタマイズ", [250, 1070, 215, 32]), ("X", [590, 1070, 30, 30])]
+    if quota is not None:
+        labels.append((f"カスタマイズ可能スキルカードあと{quota}枚", [180, 1005, 360, 28]))
+
+    def read(ctx, image, roi):
+        x, y, w, h = roi
+        return [SimpleNamespace(text=name, box=box, score=.95) for name, box in labels
+                if x <= box[0] and box[0]+box[2] <= x+w and y <= box[1] and box[1]+box[3] <= y+h]
+
+    with patch.object(c, "rows", side_effect=read):
+        assert not c.read_page(ctx, frame)
+        page = c.read_page(ctx, frame, guidance=True)
+    assert bool(page) == expected
+    if page:
+        assert page["guidance"] and page["quota"] == 2 and page["back"] == [586, 1064, 120, 44]
+    ctx.tasker.controller.post_click.assert_not_called()
+
+
 def target(name="幸せのおまじない", counts=None):
     return dict(key=name, name=name, counts=counts or [2, 0, 1], spec=c.catalog()[name])
 

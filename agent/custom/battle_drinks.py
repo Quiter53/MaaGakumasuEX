@@ -500,6 +500,18 @@ class CardNameReader:
 class BattleDrinkSession:
     SLOT_ROIS = [[x - 35, 1160, 70, 80] for x in (62, 147, 232, 317)]
 
+    @staticmethod
+    def _same_bottle(cached, crop):
+        if not cached:
+            return False
+        previous, key = cached
+        if key is None or previous is None or previous.shape != (27, 24, 3) or previous.shape != crop.shape:
+            return same(previous, crop)
+        # A 70x80 slot sampled every 3 px includes the animated scene outside
+        # its circle. Compare the opaque bottle body only. Consumption still
+        # checks the open detail title and invalidates the entire inventory.
+        return same(previous[6:-6, 7:-7], crop[6:-6, 7:-7])
+
     def __init__(self, *, policy=None):
         self.policy = load_policy() if policy is None else dict(policy)
         self.turns = TurnReader()
@@ -511,6 +523,7 @@ class BattleDrinkSession:
         self.pending_card = None
         self.extract_active = False
         self.inspection_streak = 0
+        self.inspections = {}
         self.final_drain = False
         self.deferred = {}
         self.current_turn = None
@@ -533,7 +546,7 @@ class BattleDrinkSession:
             if index in self.deferred:
                 continue
             cached = self.inventory.get(index)
-            if not cached or not same(cached[0], signature(image, self.SLOT_ROIS[index])):
+            if not self._same_bottle(cached, signature(image, self.SLOT_ROIS[index])):
                 return True  # Unknown held bottle: inspect the name conservatively.
             if cached[1] is not None and self.policy[cached[1]]["timing"] in timings:
                 return True
@@ -598,7 +611,7 @@ class BattleDrinkSession:
     def identify(self, context, image, index, wait_playable):
         crop = signature(image, self.SLOT_ROIS[index])
         cached = self.inventory.get(index)
-        if cached and same(cached[0], crop):
+        if self._same_bottle(cached, crop):
             return cached[1]
         # Read the exact selected bottle title once per changed icon. This is
         # slower only on first encounter; never classify a price as a name.
@@ -648,7 +661,7 @@ class BattleDrinkSession:
             else:
                 cached = self.inventory.get(index)
                 crop = signature(image, self.SLOT_ROIS[index])
-                if not cached or not same(cached[0], crop):
+                if not self._same_bottle(cached, crop):
                     from .drink_visual import match
 
                     # Battle bottles sit above the reward inventory row.
@@ -657,12 +670,17 @@ class BattleDrinkSession:
                     if visual:
                         cached = (crop, visual["id"])
                         self.inventory[index] = cached
-                if not cached or not same(cached[0], crop):
-                    self.inspection_streak += 1
-                    if self.inspection_streak > 8:
+                if not self._same_bottle(cached, crop):
+                    # A changing first icon must not exhaust all eight reads
+                    # before later bottles get their own inspection.
+                    if self.inspection_streak == 0:
+                        self.inspections.clear()
+                    if self.inspections.get(index, 0) >= 2 or self.inspection_streak >= 8:
                         self.deferred[index] = True
-                        logger.warning("饮料图标未确认，本回合跳过该瓶，继续出牌")
+                        logger.warning(f"第 {index + 1} 瓶饮料图标未稳定，本回合跳过该瓶，继续检查其他饮料")
                         continue
+                    self.inspection_streak += 1
+                    self.inspections[index] = self.inspections.get(index, 0) + 1
                     if self.identify(context, image, index, wait_playable) is None:
                         self.deferred[index] = True
                     return True

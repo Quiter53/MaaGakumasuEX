@@ -89,11 +89,11 @@ def screen(monkeypatch):
     def read_page(*args):
         if page.changed:
             return None
-        return BOXES, NAMES, page.selected
+        return page.boxes, page.labels, page.selected
 
     def press(x, y):
         assert x == 360
-        index = next(i for i, box in enumerate(BOXES) if box[1] + 40 == y)
+        index = next(i for i, box in enumerate(page.boxes) if box[1] + 40 == y)
         page.actions.append(("submit" if page.selected == index else "preview", index))
         if index not in page.blocked:
             page.selected = index
@@ -110,6 +110,7 @@ def screen(monkeypatch):
             return [NS(text=page.offers[page.selected], box=[100, 540, 400, 35])]
         return []
 
+    page.boxes, page.labels = BOXES, NAMES
     ctx.tasker.controller.post_click.side_effect = press
     monkeypatch.setattr(outing, "_read_page", read_page)
     monkeypatch.setattr(outing, "read_health", lambda *_: page.health)
@@ -169,3 +170,50 @@ def test_no_confirmation_on_lost_evidence(screen, change, monkeypatch):
         setattr(screen, change, True)
     outing.choose_outing(screen.ctx, screen.image)
     assert all(kind == "preview" for kind, _ in screen.actions)
+
+
+@pytest.mark.parametrize("initial,points,expected", [
+    (None, 485, [("preview", 0), ("preview", 1), ("preview", 0), ("submit", 0)]),
+    (1, 485, [("preview", 0), ("submit", 0)]),
+    (None, 10, [("preview", 1), ("submit", 1)]),
+])
+def test_two_row_outing_uses_actual_available_choices(screen, initial, points, expected):
+    screen.boxes, screen.labels = BOXES[1:], ["歌いましょう", "歌は苦手です"]
+    screen.offers = ["最大体力の60%分回復", "最大体力の20%分回復"]
+    screen.selected, screen.health, screen.points = initial, (5, 36), points
+    outing.choose_outing(screen.ctx, screen.image)
+    assert screen.actions == expected
+
+
+def test_changed_option_count_cancels_submission_even_with_matching_prefix(screen, monkeypatch):
+    pages = iter([(BOXES, NAMES, None), (BOXES[:2], NAMES[:2], None)])
+    monkeypatch.setattr(outing, "_read_page", lambda *_: next(pages))
+    outing.choose_outing(screen.ctx, screen.image)
+    assert screen.actions == []
+
+
+@pytest.mark.parametrize("case", ["complete", "missing_label", "missing_button", "clipped_three", "covered_top", "resumed"])
+def test_two_row_event_requires_both_labels_and_both_buttons(case, monkeypatch):
+    from custom import hif
+
+    frame = np.zeros((1280, 720, 3), np.uint8)
+    boxes = BOXES[:2] if case == "clipped_three" else BOXES[1:]
+    labels = [NS(text=name, score=.999, box=[93, box[1]+18, 192, 35])
+              for name, box in zip(("歌いましょう", "歌は苦手です"), boxes)]
+    if case == "missing_label":
+        labels.pop()
+    if case == "covered_top":
+        frame[661:741, 53:667] = 255
+    if case == "resumed":
+        frame[763:843, 53:667] = (67, 147, 255)
+        labels.insert(0, NS(text="最大体力の60%分回復", box=[93, 677, 300, 35]))
+        boxes = boxes[1:]
+    if case == "missing_button":
+        boxes = boxes[:1]
+    monkeypatch.setattr(hif, "outing_header", lambda *_: [69,49,84,26])
+    monkeypatch.setattr(hif, "_ocr", lambda *_: labels)
+    monkeypatch.setattr("custom.reco.options_fallback.read_fallback_options", lambda *_: [])
+    ctx = Mock()
+    ctx.run_recognition.return_value = NS(all_results=[NS(box=box, score=.929) for box in boxes])
+    rows = hif.read_outing_choices(ctx, frame)
+    assert len(rows) == (2 if case in ("complete", "resumed") else 0)

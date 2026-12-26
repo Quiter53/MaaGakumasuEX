@@ -18,6 +18,41 @@ def row(text, score=.99, box=(30,65,40,40)):
 
 
 class DrinkPolicyTests(unittest.TestCase):
+    def test_scene_motion_outside_bottle_does_not_reopen_known_detail(self):
+        session = BattleDrinkSession()
+        frame = np.zeros((1279, 720, 3), np.uint8)
+        region = session.SLOT_ROIS[0]
+        cached = (signature(frame, region), "429282")
+        other = frame.copy()
+        other[1160:1173, 27:97] = 255
+        self.assertTrue(session._same_bottle(cached, signature(other, region)))
+        other[1190:1210, 52:73] = 255
+        self.assertFalse(session._same_bottle(cached, signature(other, region)))
+
+    def test_first_unstable_slot_does_not_starve_later_bottles(self):
+        session = BattleDrinkSession()
+        ctx = Mock()
+        ctx.tasker.stopping = False
+        frame = np.zeros((1279, 720, 3), np.uint8)
+        with patch.object(session, "occupied", return_value=[0, 1, 2]), \
+             patch("custom.drink_visual.match", return_value=None), \
+             patch.object(session, "identify", return_value="429282") as read:
+            for _ in range(3):
+                self.assertTrue(session.prepare(ctx, frame, Mock(), remaining=9))
+            self.assertEqual([call.args[2] for call in read.call_args_list], [0, 0, 1])
+            self.assertTrue(session.prepare(ctx, frame, Mock(), remaining=8))
+            self.assertEqual(read.call_args.args[2], 0)
+
+    def test_kotone_raised_titles_with_upgrade_suffixes(self):
+        from custom.card_visual import match_card_catalog
+
+        for raw, name, extra in (("夢みたいな現実++", "夢みたいな現実", False),
+                                 ("伝われ~~~っ!+", "伝われ～～～っ！", True)):
+            with self.subTest(raw=raw):
+                self.assertEqual(CardNameReader._canonical(raw), name)
+                result = match_card_catalog(raw)
+                self.assertEqual((result.matched_name, result.rarity, result.extra_action), (name, "SSR", extra))
+
     def test_extract_targets_upgrade_legacy_and_ignore_list_order(self):
         for data in ({"card": "届いて！"}, {"card": "届いて！", "cards": ["びしっとキメ顔", "届いて！"]}):
             rule = normalize({"drinks": {"340077": {"timing": "before_card", **data}}})["340077"]

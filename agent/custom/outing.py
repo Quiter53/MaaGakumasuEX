@@ -95,7 +95,7 @@ def preview_visible(image):
 
 def _read_page(context, image):
     rows = read_outing_choices(context, image)
-    if len(rows) != 3 or any(row[0] != "null" for row in rows):
+    if len(rows) not in (2, 3) or any(row[0] != "null" for row in rows):
         return None
     boxes = [row[1] for row in rows]
     names = _texts(context, image, [68, 640, 420, 320])
@@ -123,10 +123,11 @@ def selected_outing_box(context, image):
     return None
 
 
-def _preview(context, image, index, badge, health):
+def _preview(context, image, index, badge, health, first_top=661):
     # The insufficient-points notice can extend below the effect panel.
-    # Keep the top row's right-side badge out of the other two previews.
-    words = _texts(context, image, [36, 385, 656, 286])
+    # The effect panel can extend lower when there are only two choices.
+    bottom = first_top - 26
+    words = _texts(context, image, [36, 385, 656, first_top + 10 - 385])
     changes = _texts(context, image, [150, 48, 136, 117])
     delta = 0
     for row in changes:
@@ -137,7 +138,7 @@ def _preview(context, image, index, badge, health):
             if _cost(badge) and _cost(text) != _cost(badge):
                 return None
             badge = text + badge
-    text = "".join(row.text for row in words if row.box[1] < 635)
+    text = "".join(row.text for row in words if row.box[1] < bottom)
     return parse_offer(index, badge, text, delta, health)
 
 
@@ -178,7 +179,7 @@ def choose_outing(context, image):
         if not current:
             return False
         fresh, names, selected = current
-        if any(abs(a[1] - b[1]) > 8 for a, b in zip(boxes, fresh)):
+        if len(fresh) != len(boxes) or any(abs(a[1] - b[1]) > 8 for a, b in zip(boxes, fresh)):
             return False
         if any(a and b and a != b for a, b in zip(labels, names)):
             return False
@@ -202,7 +203,7 @@ def choose_outing(context, image):
         return
     # Inspect a previously highlighted row first, without confirming it.
     offers = []
-    for index in sorted(range(3), key=lambda i: (i != selected, i)):
+    for index in sorted(range(len(boxes)), key=lambda i: (i != selected, i)):
         if not affordable(_cost(badges[index])):
             logger.info(f"外出{title(index)}需要 {_cost(badges[index])} P，余额不足或未确认，跳过")
             continue
@@ -210,7 +211,7 @@ def choose_outing(context, image):
             return
         if selected != index:
             continue
-        offer = _preview(context, image, index, badges[index], health)
+        offer = _preview(context, image, index, badges[index], health, boxes[0][1])
         if offer and affordable(offer.cost):
             offers.append(offer)
             logger.info(f"外出{title(index)}{offer.summary()}")
@@ -223,7 +224,7 @@ def choose_outing(context, image):
     index = best.index
     if not observe() or not reveal(index) or selected != index:
         return
-    if _preview(context, image, index, badges[index], health) != best or tasker.stopping:
+    if _preview(context, image, index, badges[index], health, boxes[0][1]) != best or tasker.stopping:
         logger.info("外出预览已变化，重新识别")
         return
     if len(offers) == 1:

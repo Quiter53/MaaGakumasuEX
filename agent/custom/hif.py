@@ -780,7 +780,8 @@ def read_outing_choices(context, image):
     if not outing_header(context, image):
         return []
     # These existing button templates cover neutral and attribute choices.
-    # Collect all three rows, including three instances of the SAME template.
+    # Keep the shared three-row rule strict. Two-row outings need separate
+    # evidence because a partly obscured three-row event can have two matches.
     from .reco.options_fallback import read_fallback_options
 
     rows = read_fallback_options(context, image)
@@ -808,7 +809,20 @@ def read_outing_choices(context, image):
              and row.box[2] >= 40 and len(normalize_label(row.text)) >= 2]
     texts.sort(key=lambda row: row.box[1])
     centers = [int(row.box[1] + row.box[3] / 2) for row in texts]
-    if len(centers) != 3 or any(not 80 <= b - a <= 125 for a, b in zip(centers, centers[1:])):
+    # NIA's two choices occupy the bottom two slots. The empty top slot
+    # can show effect text during preview. A top anchor or pale left button
+    # cap outside that panel vetoes treating a partial trio as a pair.
+    upper = any(y + h / 2 < 750 for _, y, _, h in anchors)
+    upper = upper or (image[682:714, 62:80, :3].min(axis=2) >= 205).mean() > .85
+    if active.any() and not upper:
+        texts = [row for row, center in zip(texts, centers) if center >= 750]
+        centers = [center for center in centers if center >= 750]
+    if len(centers) == 2:
+        if upper or not (785 <= centers[0] <= 815 and 885 <= centers[1] <= 915):
+            return []
+    elif len(centers) != 3:
+        return []
+    if any(not 80 <= b - a <= 125 for a, b in zip(centers, centers[1:])):
         return []
     matched = [any(abs(y + h / 2 - center) <= 8 for x, y, w, h in anchors) for center in centers]
     if sum(matched) < 2:

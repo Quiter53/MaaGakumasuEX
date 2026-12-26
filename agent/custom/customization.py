@@ -154,14 +154,28 @@ def open_button_enabled(image, box):
 def read_page(context, image, *, guidance=False):
     if not reference_frame(image):
         return None
-    bottom = rows(context, image, [40, 1070, 610, 145])
+    # Special guidance has a centered Customize button and a right-edge exit
+    # around y=1085. Its quota sits above these controls, unlike the shop.
+    footer = [25, 955, 690, 260] if guidance else [40, 1070, 610, 145]
+    bottom = rows(context, image, footer)
     back = unique_control(bottom, "一覧に戻る")
     list_back = unique_control(bottom, "もどる")
-    guide_exit = unique_control(bottom, "終了") or unique_control(bottom, "×終了")
-    if guidance and list_back is None:
-        list_back = guide_exit
+    guide_exit = unique_control(bottom, "終了")
     open_button = unique_control(bottom, "カスタマイズ")
-    quota = count(bottom, r"カスタマイズ可能スキルカードあと(\d+)枚")
+    quota_pattern = r"カスタマイズ可能(?:スキルカード|枚数)あと(\d+)枚" if guidance else r"カスタマイズ可能スキルカードあと(\d+)枚"
+    quota = count(bottom, quota_pattern)
+    if guidance and not back and not list_back:
+        # The exit icon can be read as a standalone X. Accept the existing
+        # exit template only alongside a verified quota and centered button.
+        if not guide_exit and open_button and quota is not None:
+            x, y, w, h = open_button
+            if 300 <= x + w / 2 <= 420 and 1040 <= y + h / 2 <= 1110:
+                detail = context.run_recognition("ProduceGuideExit", image)
+                if detail and detail.hit and detail.best_result:
+                    box = list(detail.best_result.box)
+                    if box[0] >= 540 and abs(box[1] + box[3] / 2 - y - h / 2) <= 20:
+                        guide_exit = box
+        list_back = guide_exit
     if not (back or (list_back and open_button and quota is not None)):
         return None
     title_rows = rows(context, image, [185, 100, 490, 110])
