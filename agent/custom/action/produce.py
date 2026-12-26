@@ -31,9 +31,11 @@ from ..produce.lifecycle import (
     ProduceResetRewardCounts,
     ProduceRecoverConnectionAuto,
 )
+from ..produce.drink_opening import ProduceDrinkOpening
 from ..produce.policy_preparation import ProduceHIFPreparePolicy
 
 __all__ = [
+    "ProduceDrinkOpening",
     "ProduceHIFPreparePolicy",
     "ProduceHIFFilterIdolAuto",
     "ProduceChooseRentalSupportAuto",

@@ -12,6 +12,22 @@
         },
         "next": ["ProduceLoop"]
     },
+    "ProduceDrinkOpening": {
+        "recognition": {
+            "type": "DirectHit",
+            "param": {}
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "ProduceDrinkOpening",
+                "custom_action_param": {
+                    "attempts": "3"
+                }
+            }
+        },
+        "next": []
+    },
     "ProduceLoop": {
         "recognition": {
             "type": "DirectHit",
@@ -877,6 +893,12 @@
         "post_delay": 400,
         "on_error": ["ProduceActionYield"],
         "next": []
+    },
+    "ProduceHIFSelectionStrategy": {
+        "enabled": false,
+        "recognition": {"type": "DirectHit", "param": {}},
+        "action": {"type": "DoNothing", "param": {}},
+        "attach": {"mode": "classic", "route": "ss", "targets": "[]", "bridge": "auto", "helper": "[]", "review": "auto", "training": "auto", "course_priority": "review", "pending": 0, "star_first": false, "shop_delete": true}
     },
     "ProduceHIFSelectionSchedule": {
         "recognition": {

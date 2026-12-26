@@ -9,7 +9,7 @@ import json
 import time
 from pathlib import Path
 from functools import lru_cache
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 
 import numpy as np
 from utils import logger
@@ -296,10 +296,11 @@ def square_boxes(image, top=220, bottom=1120):
     return sorted(boxes, key=lambda b: (round(b[1] / 20), b[0]))
 
 
-def badge_state(context, image, box, title=None):
+def upgrade_badge(image, box):
+    """Read just the plus sign. Selection never needs a custom-count OCR."""
     x, y, w, h = map(int, box)
-    if min(w, h) < 76 or y + h > image.shape[0] or x + w > image.shape[1]:
-        return None, None
+    if min(x, y) < 0 or min(w, h) < 76 or not 0.85 <= w / h <= 1.15 or y + h > image.shape[0] or x + w > image.shape[1]:
+        return None
     # Upgrade cross is red/orange and white, in the middle of the right edge.
     from custom.card_visual import _resize_rgb_bilinear
 
@@ -311,7 +312,14 @@ def badge_state(context, image, box, title=None):
         windows = np.lib.stride_tricks.sliding_window_view(a, (size, size), axis=(0, 1)).transpose(0, 1, 3, 4, 2)
         diff = np.abs(windows - ref[None, None, :, :, :3].astype(np.int16)).mean(axis=-1)
         error = min(error, float(diff[:, :, mask].mean(axis=-1).min()))
-    upgraded = True if error < 30 else False if error > 48 else None
+    return True if error < 30 else False if error > 48 else None
+
+
+def badge_state(context, image, box, title=None):
+    x, y, w, h = map(int, box)
+    upgraded = upgrade_badge(image, box)
+    if upgraded is None:
+        return None, None
     if title is not None:
         title_plus = bool(re.search(r"[+＋]\s*$", title))
         if upgraded is not title_plus:

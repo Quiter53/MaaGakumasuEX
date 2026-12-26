@@ -6,6 +6,8 @@ from typing import Optional
 import numpy as np
 from utils import logger
 from maa.context import Context
+from custom.deck_scan import deck_card_disabled
+from custom.hif_build import settings, rank_offers, current_plan, save_exchange, card_from_tile, resolve_rewards
 from custom.card_rules import single_copy_cards, cultivation_rarity, cultivation_priority, cultivation_extra_action
 from maa.custom_action import CustomAction
 from custom.card_copies import needs_deck_check, with_owned_counts, choose_after_check, self_exchange_target
@@ -20,7 +22,6 @@ from custom.card_visual import (
 from custom.drink_policy import TARGET_NAMES
 from custom.reward_counts import parse_remaining, reconcile_task_start
 from custom.reward_layout import reward_card_row, strengthen_card_boxes
-from custom.deck_scan import deck_card_disabled
 from custom.frame_geometry import reference_frame
 from maa.agent.agent_server import AgentServer
 
@@ -65,7 +66,16 @@ class ProduceChooseStrengthenAuto(CustomAction):
         candidates = reward._evaluate(context, image, verified_boxes=boxes)
         if context.tasker.stopping or not candidates:
             return True
-        selected = max(candidates, key=lambda item: self.selection_key(item, whitelist))
+        plan = current_plan(context, lists)
+        if plan:
+            candidates = [item for item in candidates if plan.can_strengthen(card_from_tile(item))]
+            if not candidates:
+                logger.warning("HIF 做卡 · 未找到可确认且不影响未强化目标的牌，暂停等待手动选择")
+                context.tasker.post_stop()
+                return False
+            selected = max(candidates, key=lambda item: (plan.strengthen(card_from_tile(item)), self.selection_key(item, whitelist)))
+        else:
+            selected = max(candidates, key=lambda item: self.selection_key(item, whitelist))
         reward._click_card(context, selected)
         time.sleep(0.25)
         if context.tasker.stopping:
@@ -196,8 +206,11 @@ class ProduceChooseRewardAuto(CustomAction):
         whitelist = set(lists["whitelist"]["cards"]) if lists["whitelist"]["enabled"] else set()
         from custom.policy_experiment import current as experiment_session
 
-        experiment = experiment_session(context)
-        if getattr(experiment, "controls_cards", False) is True:
+        plan = current_plan(context, lists)
+        experiment = None if plan else experiment_session(context)
+        if plan:
+            logger.info(f"奖励牌策略：HIF 选拔 {plan.route} · {plan.career}，先核对目标，再比较一次性和循环牌")
+        elif getattr(experiment, "controls_cards", False) is True:
             blacklist, whitelist = set(), set()
             logger.info("奖励牌策略：auto-gakumas")
         else:
@@ -207,6 +220,9 @@ class ProduceChooseRewardAuto(CustomAction):
         if not evaluated:
             image, evaluated = self._recover_reward_page(context, allow_remove=shared._REWARD_BUDGETS["remove"].pending_before is not None)
         if not evaluated:
+            if plan:
+                logger.warning("选拔候选未稳定，保留原页重识别")
+                return False
             if getattr(experiment, "controls_cards", False) is True:
                 experiment.stop(context, "奖励卡候选未稳定显示")
                 return False
@@ -228,6 +244,15 @@ class ProduceChooseRewardAuto(CustomAction):
                 blocked = [item for item in evaluated if item["name_key"] in blacklist]
                 if not blocked:
                     break
+                if plan:
+                    # Never spend removal on a row with an immediately usable
+                    # target. The full ownership check follows before taking.
+                    if not resolve_rewards(context, plan, image, evaluated):
+                        return False
+                    offers = [card_from_tile(item, image if plan.making else None) for item in evaluated]
+                    if plan.choose(offers, remove=1).action != "remove":
+                        break
+                    before_row = self._scene_signature(image, evaluated)
                 selected = max(blocked, key=self._selection_key)
                 before_remaining = remove_budget.remaining
                 sequence = remove_budget.confirmed + 1
@@ -239,6 +264,13 @@ class ProduceChooseRewardAuto(CustomAction):
                 image = context.tasker.controller.post_screencap().wait().get()
                 if shared._detect_disconnect_screen(context, image):
                     return True
+                if plan:
+                    from custom.removal import selected_card_box_matches
+
+                    if (self._reward_kind(context, image) != "card" or not selected_card_box_matches(image, selected["box"])
+                            or not self._reward_frames_stable(before_row, self._scene_signature(image, evaluated))
+                            or self._recognize_reward_action_remaining(context, image, "remove") != before_remaining):
+                        return False
                 if not remove_budget.begin():
                     break
                 context.tasker.controller.post_click(*self.REMOVE_BUTTON).wait()
@@ -249,6 +281,8 @@ class ProduceChooseRewardAuto(CustomAction):
                 if len(next_evaluated) < 3:
                     remove_budget.suspended = True
                     logger.warning("除去尚未核实，保留待确认次数并交回页面恢复")
+                    if plan:
+                        return False
                     return self._fallback_select(context, next_image)
                 page_counts = self._stable_action_counts(context, next_image)
                 after_remaining = page_counts["remove"]
@@ -265,15 +299,27 @@ class ProduceChooseRewardAuto(CustomAction):
 
         refresh_attempt = 0
         while evaluated and not context.tasker.stopping:
+            route_reason = ""
+            if plan:
+                can_refresh = (refresh_budget.can_attempt and page_counts["refresh"] == refresh_budget.remaining
+                               and refresh_attempt < self.MAX_REFRESH_ATTEMPTS)
+                ranked = rank_offers(context, plan, image, evaluated,
+                                     refresh=refresh_budget.remaining if can_refresh else 0, attempts=refresh_attempt)
+                if ranked is None:
+                    return False
+                decision, choice = ranked
+                if decision.action == "take":
+                    return self._select(context, choice, decision.reason, evaluated, route_image=image)
+                if decision.action != "refresh" or not can_refresh:
+                    return False
+                route_reason = decision.reason
             allowed = [item for item in evaluated if item["name_key"] not in blacklist]
+            all_blocked = not allowed
             if not allowed:
                 allowed = evaluated
-                logger.warning("当前奖励牌均在黑名单且已无法除去，按优先级兜底避免卡死")
+                logger.warning("当前奖励牌均在黑名单，优先使用可确认的再抽选，只有必领且无刷新时才兜底")
 
-            white = [item for item in allowed if item["name_key"] in whitelist]
-            from custom.policy_experiment import current as experiment_session
-
-            experiment = experiment_session(context)
+            white = [] if all_blocked else [item for item in allowed if item["name_key"] in whitelist]
             policy_reroll = False
             if experiment is not None:
                 ex_pool = white or [item for item in allowed if self._stops_refresh(item)] or allowed
@@ -286,13 +332,13 @@ class ProduceChooseRewardAuto(CustomAction):
                     return self._select(context, chosen, "HIF 实验评分", evaluated)
                 if chosen is None and getattr(experiment, "strict", False) is True:
                     return False
-            if white and not policy_reroll:
+            if white and not policy_reroll and not plan:
                 selected = max(white, key=self._selection_key)
                 logger.success(f"奖励白名单命中: {selected['name']}，停止刷新并选择")
                 return self._select(context, selected, "白名单", evaluated)
 
-            keep = [item for item in allowed if self._stops_refresh(item)]
-            if keep and not policy_reroll:
+            keep = [] if all_blocked else [item for item in allowed if self._stops_refresh(item)]
+            if keep and not policy_reroll and not plan:
                 selected = max(keep, key=self._selection_key)
                 logger.success(
                     f"奖励出现{'再动' if cultivation_extra_action(selected.get('name_key'), selected['extra_action']) == 'yes' else 'SSR'}牌，"
@@ -310,16 +356,23 @@ class ProduceChooseRewardAuto(CustomAction):
 
             previous_remaining = refresh_budget.remaining
             refresh_attempt += 1
-            reason = 'auto-gakumas 请求再抽选' if policy_reroll else '未出现白名单/再动/SSR，尝试再抽选'
+            reason = route_reason or ('auto-gakumas 请求再抽选' if policy_reroll else '未出现白名单/再动/SSR，尝试再抽选')
             logger.info(f"{reason} (本页第 {refresh_attempt} 次，本局已用 {refresh_budget.confirmed} 次)")
             # A refresh clicked immediately after a removal can be ignored by
             # the game while the lower controls are still re-enabled.
             time.sleep(0.65)
+            signature = self._scene_signature(image, evaluated) if plan else None
             image = context.tasker.controller.post_screencap().wait().get()
             if context.tasker.stopping or shared._detect_disconnect_screen(context, image):
-                return True
+                return not plan
             if self._reward_overlay(context, image):
+                if plan:
+                    return False
                 return self._fallback_select(context, image)
+            if plan and (not reference_frame(image) or self._reward_kind(context, image) != "card"
+                         or not self._reward_frames_stable(signature, self._scene_signature(image, evaluated))
+                         or self._recognize_reward_action_remaining(context, image, "refresh") != previous_remaining):
+                return False
             if not refresh_budget.begin():
                 break
             context.tasker.controller.post_click(*self.REFRESH_BUTTON).wait()
@@ -329,6 +382,9 @@ class ProduceChooseRewardAuto(CustomAction):
                 next_image, next_evaluated = self._recover_reward_page(context)
             if len(next_evaluated) < 3:
                 refresh_budget.suspended = True
+                if plan:
+                    logger.warning("选拔重抽后的奖励牌未稳定，暂停刷新并重新识别")
+                    return False
                 if policy_reroll:
                     experiment.stop(context, '再抽选后的奖励牌未稳定')
                     return False
@@ -338,13 +394,15 @@ class ProduceChooseRewardAuto(CustomAction):
             current_remaining = page_counts["refresh"]
             image, evaluated = next_image, next_evaluated
             if not refresh_budget.confirm(previous_remaining, current_remaining):
-                logger.info("刷新剩余次数未确认减少，本次不计成功，继续选牌")
-                if policy_reroll:
-                    refresh_budget.suspended = True
-                    continue
-                break
+                # The last counter can disappear while all three offers change.
+                # confirm() suspends spending. Re-evaluate this row exactly as a
+                # normal offer, including whitelist and route-specific rules.
+                logger.info("刷新剩余次数未确认减少，本次不计成功，暂停刷新并重评当前候选")
+                continue
             logger.success(f"刷新已核实：剩余 {previous_remaining}→{current_remaining}，本局确认消耗 {refresh_budget.confirmed} 次")
 
+        if plan:
+            return False
         allowed = [item for item in evaluated if item["name_key"] not in blacklist]
         pool = allowed or evaluated
         if pool:
@@ -1036,9 +1094,12 @@ class ProduceChooseRewardAuto(CustomAction):
             for action, label in (("remove", "除去"), ("refresh", "刷新")):
                 budget = shared._REWARD_BUDGETS[action]
                 visible = page_counts[action]
+                recorded = budget.remaining if budget.remaining is not None else "未知"
+                if budget.pending_before is not None:
+                    recorded = f"待确认（操作前 {budget.pending_before}）"
                 logger.info(
                     f"{label}预算：本页显示={visible if visible is not None else '未确认'}，"
-                    f"确认消耗={budget.confirmed}，记录剩余={budget.remaining if budget.remaining is not None else '未知'}，"
+                    f"确认消耗={budget.confirmed}，记录剩余={recorded}，"
                     f"暂停尝试={budget.suspended}"
                 )
         return page_counts
@@ -1263,8 +1324,8 @@ class ProduceChooseRewardAuto(CustomAction):
         context.tasker.controller.post_click(box[0] + box[2] // 2, box[1] + box[3] // 2).wait()
 
     @classmethod
-    def _limit_acquisition(cls, context, selected, candidates, image, lists, *, purchase=False, exchange=False):
-        if not needs_deck_check(selected):
+    def _limit_acquisition(cls, context, selected, candidates, image, lists, *, purchase=False, exchange=False, check_purchase=False):
+        if not (purchase and check_purchase) and not needs_deck_check(selected):
             return selected, True
         from custom.owned_deck import OwnedDeckReader, drawer_present
 
@@ -1278,6 +1339,8 @@ class ProduceChooseRewardAuto(CustomAction):
             )
 
         wanted = single_copy_cards() & {c.get("name_key") for c in candidates}
+        if purchase and check_purchase:
+            wanted = {selected["name_key"]}
         result = OwnedDeckReader(context).inspect(wanted, source_same)
         if not result.restored:
             logger.warning("牌组检查后尚未确认返回原页面，稍后重新识别")
@@ -1295,7 +1358,7 @@ class ProduceChooseRewardAuto(CustomAction):
                 chosen = max([c for c in safe if c["name_key"] in white] or safe, key=cls._selection_key, default=None)
         if chosen is None:
             if result.counts is None or selected["name_key"] not in result.counts:
-                logger.info("本次未能确认持牌数量，暂不拿这张限一卡")
+                logger.info("本次未能确认持牌数量，暂不重复获取")
             else:
                 logger.info(f"已持有「{selected['name']}」，跳过重复获取")
         elif chosen.get("self_exchange"):
@@ -1309,27 +1372,52 @@ class ProduceChooseRewardAuto(CustomAction):
         fresh = context.tasker.controller.post_screencap().wait().get()
         return (chosen, True) if source_same(fresh) else (None, False)
 
-    def _select(self, context: Context, selected: dict, reason: str, candidates=None) -> bool:
+    def _select(self, context: Context, selected: dict, reason: str, candidates=None, *, route_image=None) -> bool:
         if context.tasker.stopping:
-            return True
+            return route_image is None
         image = context.tasker.controller.post_screencap().wait().get()
         if shared._detect_disconnect_screen(context, image):
-            return True
+            return route_image is None
         if self._reward_overlay(context, image):
+            if route_image is not None:
+                return False
             return self._fallback_select(context, image)
         from custom.removal import selected_card_box_matches
         from custom.policy_experiment import current as experiment_session
 
         experiment = experiment_session(context)
-        if getattr(experiment, "controls_cards", False) is True:
+        if route_image is not None or getattr(experiment, "controls_cards", False) is True:
             restored = True
         else:
             selected, restored = self._limit_acquisition(context, selected, candidates or [selected], image, shared._load_card_lists())
         if selected is None or not restored:
             return False  # ProduceActionYield: re-recognize, never Receive.
         image = context.tasker.controller.post_screencap().wait().get()
+        if context.tasker.stopping:
+            return False
+        if route_image is not None and (not reference_frame(image)
+            or not self._reward_frames_stable(self._scene_signature(route_image, candidates), self._scene_signature(image, candidates))
+            or self._reward_kind(context, image) != "card"):
+            logger.info("选拔奖励内容发生变化，放弃旧坐标并重识别")
+            return False
         if not selected_card_box_matches(image, selected['box']):
             self._click_card(context, selected)
+        if route_image is not None:
+            signature = self._scene_signature(route_image, candidates)
+            for _ in range(5):
+                time.sleep(.18)
+                if context.tasker.stopping:
+                    return False
+                current = context.tasker.controller.post_screencap().wait().get()
+                if not reference_frame(current) or shared._detect_disconnect_screen(context, current):
+                    return False
+                if (selected_card_box_matches(current, selected["box"])
+                        and self._reward_frames_stable(signature, self._scene_signature(current, candidates))
+                        and self._reward_kind(context, current) == "card"):
+                    break
+            else:
+                logger.info("选拔奖励未确认选中框，暂不领取")
+                return False
         logger.success(
             f"奖励卡选择: reason={reason} name={selected['name']} rarity={selected['rarity']} "
             f"extra_action={selected['extra_action']} priority={selected['priority']} "
@@ -1355,7 +1443,7 @@ class ProduceChooseRewardAuto(CustomAction):
         if not (reward and reward.hit):
             logger.info("已离开奖励页，交回流程重新识别")
             return True
-        if single_copy_cards() and self._reward_kind(context, image) != "drink":
+        if (single_copy_cards() or settings(context)) and self._reward_kind(context, image) != "drink":
             logger.info("卡牌候选尚未确认，保留限一规则，交回页面重新识别")
             return False
         logger.warning("奖励内容无法可靠判定为卡牌；按推荐标记回退，仍未知则领取第一项")
@@ -1384,6 +1472,15 @@ class ProduceChooseRewardAuto(CustomAction):
 @AgentServer.custom_action("ProduceHIFChangeAuto")
 class ProduceHIFChangeAuto(ProduceHIFAttributeBase):
     """Select the change destination and hand the next observed step back."""
+
+    @staticmethod
+    def _target_verified(context, image, selected):
+        from custom.removal import read_selected_card, selected_card_box_matches
+
+        if not reference_frame(image) or not selected_card_box_matches(image, selected["box"]):
+            return False
+        title = read_selected_card(context, image, roi=[100, 500, 470, 65])
+        return bool(title and title["name_key"] == selected["name_key"])
 
     def _resolve_target_identities(self, context, cards):
         """Open only uncertain destinations; never press Next while probing."""
@@ -1441,11 +1538,16 @@ class ProduceHIFChangeAuto(ProduceHIFAttributeBase):
         # Starting a new target choice invalidates the preceding exchange.
         if not self_exchange_target(context, None, write=True):
             return True
+        if settings(context) and not save_exchange(context):
+            return False
         reward = ProduceChooseRewardAuto()
         selected = None
         before = previous = None
         next_clicked = False
         target_clicked = False
+        change_refresh = 0
+        old_offers = None
+        plan = target_signature = None
         clicks = missing = 0
         deadline = time.monotonic() + 14
         for _ in range(24):
@@ -1489,25 +1591,71 @@ class ProduceHIFChangeAuto(ProduceHIFAttributeBase):
                 if any(item.get("square_art_attempted") and not scan_identity_known(item) for item in evaluated):
                     logger.warning("换牌目标卡图与详情仍未全部确认，保留当前页面稍后重识别")
                     return True
-                selected = self._destination(evaluated, shared._load_card_lists())
+                lists = shared._load_card_lists()
+                plan = current_plan(context, lists)
+                selected = self._destination(evaluated, lists)
                 inspect_start = time.monotonic()
                 from custom.policy_experiment import current as experiment_session
                 experiment = experiment_session(context)
-                if getattr(experiment, 'controls_cards', False) is True:
+                if plan:
+                    fresh = context.tasker.controller.post_screencap().wait().get()
+                    if not read_hif_change(context, fresh):
+                        return False
+                    if old_offers is not None and reward._reward_frames_stable(old_offers, signature):
+                        selected = None
+                        time.sleep(.3)
+                        continue
+                    counts = reward._sync_reward_action_counts(context, fresh)
+                    budget = shared._REWARD_BUDGETS["refresh"]
+                    available = budget.can_attempt and counts["refresh"] == budget.remaining
+                    ranked = rank_offers(context, plan, fresh, evaluated, exchange=True,
+                                         refresh=budget.remaining if available else 0, attempts=change_refresh)
+                    if ranked is None:
+                        return False
+                    if ranked[0].action == "refresh" and available:
+                        # The qualifier's exchange row has its own header,
+                        # but shares the remaining rerolls with other rewards.
+                        current = context.tasker.controller.post_screencap().wait().get()
+                        if (context.tasker.stopping or not read_hif_change(context, current)
+                                or not reward._reward_frames_stable(reward._scene_signature(fresh, evaluated),
+                                                                   reward._scene_signature(current, evaluated))
+                                or reward._recognize_reward_action_remaining(context, current, "refresh") != counts["refresh"]
+                                or not budget.begin()):
+                            return False
+                        context.tasker.controller.post_click(*reward.REFRESH_BUTTON).wait()
+                        logger.info(f"HIF 换牌 · {ranked[0].reason}，等待新候选和剩余次数")
+                        old_offers, change_refresh = signature, change_refresh + 1
+                        selected = previous = None
+                        deadline += time.monotonic() - inspect_start
+                        time.sleep(.7)
+                        continue
+                    if ranked[0].action != "take":
+                        return False
+                    selected = ranked[1]
+                elif getattr(experiment, 'controls_cards', False) is True:
                     selected = experiment.choose(context, image, evaluated, selected, kind='reward', reward_layout='change')
                     deadline += time.monotonic() - inspect_start
                     inspect_start = time.monotonic()
                     if selected is None or context.tasker.stopping:
                         return False
-                fresh = context.tasker.controller.post_screencap().wait().get() if needs_deck_check(selected) else image
-                selected, restored = reward._limit_acquisition(context, selected, evaluated, fresh, shared._load_card_lists(), exchange=True)
+                restored = True
+                if not plan:
+                    fresh = context.tasker.controller.post_screencap().wait().get() if needs_deck_check(selected) else image
+                    selected, restored = reward._limit_acquisition(context, selected, evaluated, fresh, lists, exchange=True)
                 deadline += time.monotonic() - inspect_start
                 if selected is None or not restored:
                     return True
                 target = selected["name_key"] if selected.get("self_exchange") else None
                 if not self_exchange_target(context, target, write=True):
                     return True  # Never advance without the source constraint.
-                image = context.tasker.controller.post_screencap().wait().get() if single_copy_cards() else image
+                if plan and not save_exchange(context, selected["name_key"], selected.get("required_upgrade")):
+                    return False
+                image = context.tasker.controller.post_screencap().wait().get() if plan or single_copy_cards() else image
+                if plan and (context.tasker.stopping or not read_hif_change(context, image)
+                             or not reward._reward_frames_stable(reward._scene_signature(fresh, evaluated), reward._scene_signature(image, evaluated))):
+                    return False
+                if plan:
+                    target_signature = reward._scene_signature(image, evaluated)
                 logger.info(
                     f"HIF换卡目标：{selected['name']} rarity={selected['rarity']} extra_action={selected['extra_action']} box={selected['box']}"
                 )
@@ -1519,7 +1667,21 @@ class ProduceHIFChangeAuto(ProduceHIFAttributeBase):
             enabled = ((r >= 220) & (g >= 80) & (g <= 190) & (b <= 130)).mean() >= 0.4
             if context.tasker.stopping:
                 return True
+            if plan and next_clicked:
+                time.sleep(.35)
+                continue
+            if plan and not reward._reward_frames_stable(target_signature, signature):
+                return False
+            if plan and buttons and enabled:
+                # A preview or bag round trip may leave another card selected.
+                # Never trust an enabled button or a previous click alone.
+                verified = self._target_verified(context, image, selected)
+                if target_clicked and not verified:
+                    return False
+                target_clicked = verified
             if buttons and enabled and target_clicked:
+                if context.tasker.stopping:
+                    return False
                 before = image.copy()
                 self._click_box(context, list(buttons[0].box), double=False)
                 next_clicked = True
@@ -1565,6 +1727,10 @@ class ProduceHIFChangeSourceAuto(ProduceHIFAttributeBase):
         from .shop import ProduceShoppingAuto
 
         key = getattr(self, "_self_exchange_key", None)
+        if getattr(self, "_hif_plan", None):
+            candidates = [item for item in candidates if item.get("name_key") != "眠気"]
+        if intent := getattr(self, "_upgrade_intent", None):
+            candidates = [item for item in candidates if item.get("upgraded") is intent["upgraded"]]
         if getattr(self, '_policy_exchange_ranking', None):
             eligible = [dict(item, delete_rank=0) for item in candidates
                         if 'policy_score' in item and item.get('selectable') is not False
@@ -1579,10 +1745,23 @@ class ProduceHIFChangeSourceAuto(ProduceHIFAttributeBase):
                 if item.get("name_key") == key and item.get("selectable") is not False and scan_identity_known(item)
             ]
             return max(eligible, key=ProduceShoppingAuto._removal_key, default=None)
+        if plan := getattr(self, "_hif_plan", None):
+            return ProduceShoppingAuto._choose_removal_candidate(candidates, blacklist, whitelist, replacement, plan=plan, exchange=True)
         return self._choose_source_candidate(candidates, blacklist, whitelist, replacement)
+
+    def _choose_for_deletion(self, candidates, blacklist, whitelist, replacement):
+        from .shop import ProduceShoppingAuto
+
+        return ProduceShoppingAuto._choose_delete_candidate(
+            candidates, blacklist, whitelist, plan=getattr(self, "_hif_plan", None), day=getattr(self, "_qualifier_day", None)
+        )
 
     def _self_exchange_matches(self, image):
         key = getattr(self, "_self_exchange_key", None)
+        if intent := getattr(self, "_upgrade_intent", None):
+            if key and key != intent["name"]:
+                return False
+            key = intent["name"]
         if not key:
             return True
         from custom.square_identity import match
@@ -1664,6 +1843,9 @@ class ProduceHIFChangeSourceAuto(ProduceHIFAttributeBase):
 
                     evaluated = resolve_selected(context, image, evaluated, change=True)
                     evaluated = [dict(item, selectable=not deck_card_disabled(image, item["box"])) for item in evaluated]
+                    if getattr(self, "_upgrade_intent", None) or getattr(self, "_hif_plan", None):
+                        for item in evaluated:
+                            item["upgraded"] = card_from_tile(item, image).upgraded
                     self._scroll_geometry = (boxes, 620)
                     return image, evaluated
             else:
@@ -1729,7 +1911,7 @@ class ProduceHIFChangeSourceAuto(ProduceHIFAttributeBase):
         policy = getattr(self, "_removal_search_policy", None)
         if policy is not None:
             black, white, replacement, strict = policy
-            choose = self._choose_for_exchange if change else ProduceShoppingAuto._choose_delete_candidate
+            choose = self._choose_for_exchange if change else self._choose_for_deletion
             candidate = choose([item for item in current[1] if scan_identity_known(item)], black, white, replacement)
             if candidate and (candidate["delete_rank"] == 5 or ProduceShoppingAuto._removal_hit(candidate, strict, single_copy_cards())):
                 # No rewind is needed to establish optimality of an eligible
@@ -1830,6 +2012,11 @@ class ProduceHIFChangeSourceAuto(ProduceHIFAttributeBase):
                 logger.info(f"换出候选「{selected['name']}」已置灰，重新筛选可选牌")
                 return False
             exact = read_selected_card(context, image, change=True) if selected_card_box_matches(image, selected["box"]) else None
+            if exact and (intent := getattr(self, "_upgrade_intent", None)):
+                from .memory.modes import upgrade_badge
+
+                if upgrade_badge(image, [169, 96, 144, 144]) is not intent["upgraded"]:
+                    exact = None
             if exact and selected.get('policy_title'):
                 from custom.policy_exchange import source_title
                 if source_title(context, image) != selected['policy_title']:
@@ -1876,10 +2063,16 @@ class ProduceHIFChangeSourceAuto(ProduceHIFAttributeBase):
         replacement = set(replacement_section.get("cards", [])) if replacement_section.get("enabled") else set()
         node = context.get_node_data("ProduceHIFChangeSourceFlag") or {}
         strict = node.get("attach", {}).get("fast_hit", True) is False
+        self._hif_plan = current_plan(context, lists)
+        self._upgrade_intent = node.get("attach", {}).get("hif_version") if self._hif_plan else None
+        if self._hif_plan:
+            white.update(self._hif_plan.core)
+            replacement.difference_update(self._hif_plan.core)
+            strict = True
         from custom.policy_experiment import current as experiment_session
         experiment = experiment_session(context)
         self._policy_exchange_ranking = None
-        if getattr(experiment, 'controls_cards', False) is True:
+        if not self._hif_plan and getattr(experiment, 'controls_cards', False) is True:
             self._policy_exchange_ranking = experiment.exchange_ranking(context)
             if not self._policy_exchange_ranking:
                 return False
@@ -1902,6 +2095,8 @@ class ProduceHIFChangeSourceAuto(ProduceHIFAttributeBase):
                     experiment._record({'op': 'exchange_submitted', 'selected': selected})
                 if not context.tasker.stopping and not self._interrupted:
                     self_exchange_target(context, None, write=True)
+                    if self._hif_plan:
+                        save_exchange(context)
                 self._source_retry_log = None
                 return True
             if not getattr(self, "_source_unavailable", False):
@@ -1922,7 +2117,7 @@ class ProduceHIFChangeSourceAuto(ProduceHIFAttributeBase):
         identities = DeckIdentityCache()
         shop = ProduceShoppingAuto()
         shop._disconnect_detected = False
-        choose = self._choose_for_exchange if change else shop._choose_delete_candidate
+        choose = self._choose_for_exchange if change else self._choose_for_deletion
         rank_key = self._source_key if change else shop._removal_key
         best = None
         best_page = 0

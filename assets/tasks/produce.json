@@ -28,9 +28,47 @@
       "default_check": true,
       "doc": "$培育说明",
       "label": "$开始培育"
+    },
+    {
+      "name": "刷小饮料开局",
+      "entry": "ProduceDrinkOpening",
+      "option": [
+        "小饮料开局局数上限",
+        "培育偶像",
+        "跳过选择偶像"
+      ],
+      "resource": [
+        "官服",
+        "DMM"
+      ],
+      "default_check": false,
+      "doc": "$刷小饮料开局说明",
+      "label": "$刷小饮料开局"
     }
   ],
   "option": {
+    "小饮料开局局数上限": {
+      "type": "input",
+      "label": "$小饮料开局局数上限",
+      "inputs": [
+        {
+          "name": "attempts",
+          "label": "$小饮料开局局数上限",
+          "description": "$刷小饮料开局说明",
+          "default": "3",
+          "pipeline_type": "string",
+          "verify": "^[1-9][0-9]?$",
+          "pattern_msg": "$小饮料开局局数提示"
+        }
+      ],
+      "pipeline_override": {
+        "ProduceDrinkOpening": {
+          "custom_action_param": {
+            "attempts": "{attempts}"
+          }
+        }
+      }
+    },
     "出牌后额外等待": {
       "type": "input",
       "label": "$出牌后额外等待",
@@ -314,6 +352,7 @@
         {
           "name": "选拔",
           "option": [
+            "HIF选拔路线",
             "HIF选拔试镜手动接管"
           ],
           "pipeline_override": {
@@ -341,7 +380,7 @@
             "HIF本战试镜手动接管",
             "HIF本战上课属性",
             "HIF本战第三周选项",
-              "普通商店删牌",
+            "普通商店删牌",
             "幕间回血血量"
           ],
           "pipeline_override": {
@@ -365,6 +404,458 @@
         }
       ],
       "label": "$「HIF」类型"
+    },
+    "HIF选拔路线": {
+      "type": "select",
+      "label": "$HIF选拔路线",
+      "default_case": "沿用原路线",
+      "cases": [
+        {
+          "name": "沿用原路线",
+          "label": "$沿用原路线",
+          "pipeline_override": {
+            "ProduceHIFSelectionStrategy": {
+              "attach": {
+                "mode": "classic"
+              }
+            }
+          }
+        },
+        {
+          "name": "打分压缩",
+          "label": "$打分压缩",
+          "pipeline_override": {
+            "ProduceHIFSelectionStrategy": {
+              "attach": {
+                "mode": "score"
+              }
+            }
+          },
+          "option": [
+            "HIF选课取舍",
+            "HIF审查类型",
+            "HIF主练属性",
+            "HIF支援预留次数",
+            "HIF优先补星",
+            "HIF选拔咨询删牌"
+          ]
+        },
+        {
+          "name": "做卡模式",
+          "label": "$做卡模式",
+          "option": [
+            "HIF做卡路线",
+            "HIF做卡目标",
+            "HIF选课取舍",
+            "HIF审查类型",
+            "HIF主练属性",
+            "HIF支援预留次数",
+            "HIF优先补星",
+            "HIF选拔咨询删牌"
+          ],
+          "pipeline_override": {
+            "ProduceHIFSelectionStrategy": {
+              "attach": {
+                "mode": "memory"
+              }
+            }
+          }
+        }
+      ],
+      "description": "$HIF选拔路线说明"
+    },
+    "HIF做卡路线": {
+      "type": "select",
+      "label": "$HIF做卡路线",
+      "default_case": "四金／五金 SS",
+      "cases": [
+        {
+          "name": "四金／五金 SS",
+          "label": "$四金／五金 SS",
+          "option": [
+            "HIF过渡打分牌"
+          ],
+          "pipeline_override": {
+            "ProduceHIFSelectionStrategy": {
+              "attach": {
+                "route": "ss"
+              }
+            }
+          }
+        },
+        {
+          "name": "SSS 主卡盲刷",
+          "label": "$SSS 主卡盲刷",
+          "pipeline_override": {
+            "ProduceHIFSelectionStrategy": {
+              "attach": {
+                "route": "main"
+              }
+            }
+          }
+        },
+        {
+          "name": "SS／SSS 副卡精刷",
+          "label": "$SS／SSS 副卡精刷",
+          "option": [
+            "HIF过渡打分牌"
+          ],
+          "pipeline_override": {
+            "ProduceHIFSelectionStrategy": {
+              "attach": {
+                "route": "side"
+              }
+            }
+          }
+        }
+      ],
+      "description": "$HIF做卡路线说明"
+    },
+    "HIF做卡目标": {
+      "type": "input",
+      "label": "$HIF做卡目标",
+      "inputs": [
+        {
+          "name": "targets",
+          "label": "$HIF做卡目标",
+          "default": "[]",
+          "pipeline_type": "string"
+        }
+      ],
+      "pipeline_override": {
+        "ProduceHIFSelectionStrategy": {
+          "attach": {
+            "targets": "{targets}"
+          }
+        }
+      }
+    },
+    "HIF过渡打分牌": {
+      "type": "select",
+      "label": "$HIF过渡打分牌",
+      "default_case": "按职业推荐",
+      "cases": [
+        {
+          "name": "按职业推荐",
+          "label": "$按职业推荐",
+          "pipeline_override": {
+            "ProduceHIFSelectionStrategy": {
+              "attach": {
+                "bridge": "auto"
+              }
+            }
+          }
+        },
+        {
+          "name": "关闭",
+          "label": "$关闭",
+          "pipeline_override": {
+            "ProduceHIFSelectionStrategy": {
+              "attach": {
+                "bridge": "off"
+              }
+            }
+          }
+        },
+        {
+          "name": "指定一张",
+          "label": "$指定一张",
+          "option": [
+            "HIF过渡牌选择"
+          ],
+          "pipeline_override": {
+            "ProduceHIFSelectionStrategy": {
+              "attach": {
+                "bridge": "custom"
+              }
+            }
+          }
+        }
+      ],
+      "description": "$HIF过渡打分牌说明"
+    },
+    "HIF过渡牌选择": {
+      "type": "input",
+      "label": "$HIF过渡牌选择",
+      "inputs": [
+        {
+          "name": "targets",
+          "label": "$HIF过渡牌选择",
+          "default": "[]",
+          "pipeline_type": "string"
+        }
+      ],
+      "pipeline_override": {
+        "ProduceHIFSelectionStrategy": {
+          "attach": {
+            "helper": "{targets}"
+          }
+        }
+      }
+    },
+    "HIF选课取舍": {
+      "type": "select",
+      "label": "$HIF选课取舍",
+      "default_case": "三色达线优先",
+      "cases": [
+        {
+          "name": "三色达线优先",
+          "label": "$三色达线优先",
+          "pipeline_override": {
+            "ProduceHIFSelectionStrategy": {
+              "attach": {
+                "course_priority": "review"
+              }
+            }
+          }
+        },
+        {
+          "name": "SP优先",
+          "label": "$SP优先",
+          "pipeline_override": {
+            "ProduceHIFSelectionStrategy": {
+              "attach": {
+                "course_priority": "sp"
+              }
+            }
+          }
+        }
+      ],
+      "description": "$HIF选课取舍说明"
+    },
+    "HIF审查类型": {
+      "type": "select",
+      "label": "$HIF审查类型",
+      "default_case": "自动",
+      "cases": [
+        {
+          "name": "自动",
+          "label": "$自动",
+          "pipeline_override": {
+            "ProduceHIFSelectionStrategy": {
+              "attach": {
+                "review": "auto"
+              }
+            }
+          }
+        },
+        {
+          "name": "均衡型",
+          "label": "$均衡型",
+          "pipeline_override": {
+            "ProduceHIFSelectionStrategy": {
+              "attach": {
+                "review": "balanced"
+              }
+            }
+          }
+        },
+        {
+          "name": "单极型",
+          "label": "$单极型",
+          "pipeline_override": {
+            "ProduceHIFSelectionStrategy": {
+              "attach": {
+                "review": "peak"
+              }
+            }
+          }
+        }
+      ],
+      "description": "$HIF审查类型说明"
+    },
+    "HIF主练属性": {
+      "type": "select",
+      "label": "$HIF主练属性",
+      "default_case": "自动",
+      "cases": [
+        {
+          "name": "自动",
+          "label": "$自动",
+          "pipeline_override": {
+            "ProduceHIFSelectionStrategy": {
+              "attach": {
+                "training": "auto"
+              }
+            }
+          }
+        },
+        {
+          "name": "Vo",
+          "label": "$Vo",
+          "pipeline_override": {
+            "ProduceHIFSelectionStrategy": {
+              "attach": {
+                "training": "Vo"
+              }
+            }
+          }
+        },
+        {
+          "name": "Da",
+          "label": "$Da",
+          "pipeline_override": {
+            "ProduceHIFSelectionStrategy": {
+              "attach": {
+                "training": "Da"
+              }
+            }
+          }
+        },
+        {
+          "name": "Vi",
+          "label": "$Vi",
+          "pipeline_override": {
+            "ProduceHIFSelectionStrategy": {
+              "attach": {
+                "training": "Vi"
+              }
+            }
+          }
+        }
+      ],
+      "description": "$HIF主练属性说明"
+    },
+    "HIF支援预留次数": {
+      "type": "select",
+      "label": "$HIF支援预留次数",
+      "default_case": "0",
+      "cases": [
+        {
+          "name": "0",
+          "label": "$0",
+          "pipeline_override": {
+            "ProduceHIFSelectionStrategy": {
+              "attach": {
+                "pending": 0
+              }
+            }
+          }
+        },
+        {
+          "name": "1",
+          "label": "$1",
+          "pipeline_override": {
+            "ProduceHIFSelectionStrategy": {
+              "attach": {
+                "pending": 1
+              }
+            }
+          }
+        },
+        {
+          "name": "2",
+          "label": "$2",
+          "pipeline_override": {
+            "ProduceHIFSelectionStrategy": {
+              "attach": {
+                "pending": 2
+              }
+            }
+          }
+        },
+        {
+          "name": "3",
+          "label": "$3",
+          "pipeline_override": {
+            "ProduceHIFSelectionStrategy": {
+              "attach": {
+                "pending": 3
+              }
+            }
+          }
+        },
+        {
+          "name": "4",
+          "label": "$4",
+          "pipeline_override": {
+            "ProduceHIFSelectionStrategy": {
+              "attach": {
+                "pending": 4
+              }
+            }
+          }
+        },
+        {
+          "name": "5",
+          "label": "$5",
+          "pipeline_override": {
+            "ProduceHIFSelectionStrategy": {
+              "attach": {
+                "pending": 5
+              }
+            }
+          }
+        },
+        {
+          "name": "6",
+          "label": "$6",
+          "pipeline_override": {
+            "ProduceHIFSelectionStrategy": {
+              "attach": {
+                "pending": 6
+              }
+            }
+          }
+        }
+      ],
+      "description": "$HIF支援预留次数说明"
+    },
+    "HIF优先补星": {
+      "type": "switch",
+      "label": "$HIF优先补星",
+      "description": "$HIF优先补星说明",
+      "default_case": "No",
+      "cases": [
+        {
+          "name": "Yes",
+          "pipeline_override": {
+            "ProduceHIFSelectionStrategy": {
+              "attach": {
+                "star_first": true
+              }
+            }
+          }
+        },
+        {
+          "name": "No",
+          "pipeline_override": {
+            "ProduceHIFSelectionStrategy": {
+              "attach": {
+                "star_first": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "HIF选拔咨询删牌": {
+      "type": "switch",
+      "label": "$HIF选拔咨询删牌",
+      "description": "$HIF选拔咨询删牌说明",
+      "default_case": "Yes",
+      "cases": [
+        {
+          "name": "Yes",
+          "pipeline_override": {
+            "ProduceHIFSelectionStrategy": {
+              "attach": {
+                "shop_delete": true
+              }
+            }
+          }
+        },
+        {
+          "name": "No",
+          "pipeline_override": {
+            "ProduceHIFSelectionStrategy": {
+              "attach": {
+                "shop_delete": false
+              }
+            }
+          }
+        }
+      ]
     },
     "使用体力药": {
       "type": "switch",

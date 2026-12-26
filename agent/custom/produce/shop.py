@@ -7,6 +7,8 @@ import numpy as np
 from utils import logger
 from maa.context import Context
 from custom.params import action_mode
+from custom.hif_build import settings as qualifier_settings
+from custom.hif_build import route_day, current_plan, card_from_tile
 from custom.card_rules import single_copy_cards, cultivation_rarity, cultivation_priority
 from maa.custom_action import CustomAction
 from custom.card_copies import needs_deck_check
@@ -122,6 +124,10 @@ class ProduceShoppingAuto(CustomAction):
         from custom.hif_selection_route import shop_targets
 
         route_targets = shop_targets(context)
+        plan = current_plan(context, lists)
+        if plan:
+            whitelist.update(plan.core)
+            replacement.difference_update(plan.core)
         whitelist.update(route_targets)
         blacklist.difference_update(route_targets)
         replacement.difference_update(route_targets)
@@ -208,40 +214,53 @@ class ProduceShoppingAuto(CustomAction):
         cards = self._resolve_shop_card_identities(context, cards)
         if self._disconnect_detected or context.tasker.stopping:
             return True
+        if plan:
+            # Shopping is optional. A rejected skill must not trigger either
+            # a purchase or an unrequested search for another copy.
+            day = route_day(context)
+            for item in cards:
+                card = card_from_tile(item, image if plan.making else None)
+                item["route_rating"] = plan.rate(card, day=day)
+                if not item["route_rating"].buy:
+                    logger.info(f"HIF 咨询跳过「{item['name']}」 · {item['route_rating'].reason}")
         drinks = self._recognize_drinks(context, image, blocked["drinks"])
+        reserve = plan.reserve(day) if plan and delete_enabled else 0
+        if reserve:
+            logger.info(f"HIF 副卡精刷 · 为后续删牌预留 {reserve} P")
 
         while attempts < self.MAX_PURCHASE_ATTEMPTS and not context.tasker.stopping:
+            spendable = max(0, points - reserve) if points is not None and reserve else points
             available_cards = [
                 item
                 for item in cards
                 if item["box"] not in blocked["cards"]
-                and item["name_key"] in whitelist
+                and (item["route_rating"].buy if plan else item["name_key"] in whitelist)
                 and item["name_key"] not in blacklist
                 and (not item.get("square_art_attempted") or item.get("square_art_trusted") or item.get("identity_verified"))
-                and self._is_affordable(item, points)
+                and self._is_affordable(item, spendable)
             ]
             if available_cards:
                 selected = max(
                     available_cards,
-                    key=lambda item: (item["name_key"] in route_targets, self._card_purchase_key(item)),
+                    key=lambda item: (item["route_rating"].value if plan else item["name_key"] in route_targets, self._card_purchase_key(item)),
                 )
-                if needs_deck_check(selected):
+                if plan or needs_deck_check(selected):
                     fresh = context.tasker.controller.post_screencap().wait().get()
                     checked, restored = ProduceChooseRewardAuto._limit_acquisition(
-                        context, selected, cards, fresh, shared._load_card_lists(), purchase=True
+                        context, selected, cards, fresh, shared._load_card_lists(), purchase=True, check_purchase=bool(plan)
                     )
                     if not restored:
                         return True
                     if checked is None:
                         blocked["cards"].append(selected["box"])
                         continue
-                item_type = f"白名单卡牌 {selected['name']}"
+                item_type = f"路线目标 {selected['name']}" if plan else f"白名单卡牌 {selected['name']}"
                 blocked_key = "cards"
                 logger.info(
-                    f"咨询白名单卡候选: name={selected['name']} price={selected['price']} rarity={selected['rarity']} box={selected['box']}"
+                    f"咨询卡牌候选: name={selected['name']} price={selected['price']} rarity={selected['rarity']} box={selected['box']}"
                 )
             else:
-                available_drinks = [item for item in drinks if item["box"] not in blocked["drinks"] and self._is_affordable(item, points)]
+                available_drinks = [item for item in drinks if item["box"] not in blocked["drinks"] and self._is_affordable(item, spendable)]
                 if not available_drinks:
                     logger.info("咨询购买完成: 没有可负担的目标饮料，保留饮料和积分")
                     break
@@ -391,7 +410,7 @@ class ProduceShoppingAuto(CustomAction):
 
     @staticmethod
     def _allow_shop_delete(context):
-        return True
+        return qualifier_settings(context).get("shop_delete", True) is True
 
     @staticmethod
     def _is_affordable(item: dict, points: Optional[int]) -> bool:
@@ -610,6 +629,8 @@ class ProduceShoppingAuto(CustomAction):
         # affects exchange. Final identity/confirmation checks remain required.
         scanner = ProduceHIFChangeSourceAuto()
         scanner._interrupted = False
+        scanner._hif_plan = current_plan(context)
+        scanner._qualifier_day = route_day(context) if scanner._hif_plan else None
         scanner._removal_search_policy = (blacklist, whitelist, replacement, True)
         initial_page = scanner._rewind_source(context, change=False)
         if initial_page is None:
@@ -785,12 +806,16 @@ class ProduceShoppingAuto(CustomAction):
         return "uncertain"
 
     @staticmethod
-    def _choose_delete_candidate(candidates: list, blacklist: set, whitelist: set, replacement: Optional[set] = None) -> Optional[dict]:
+    def _choose_delete_candidate(
+        candidates: list, blacklist: set, whitelist: set, replacement: Optional[set] = None, *, plan=None, day=None
+    ) -> Optional[dict]:
         """Shop deletion is limited to N > blacklist > R, without replacement overrides."""
-        return ProduceShoppingAuto._choose_removal_candidate(candidates, blacklist, whitelist)
+        return ProduceShoppingAuto._choose_removal_candidate(candidates, blacklist, whitelist, plan=plan, day=day)
 
     @staticmethod
-    def _choose_removal_candidate(candidates: list, blacklist: set, whitelist: set, replacement: Optional[set] = None) -> Optional[dict]:
+    def _choose_removal_candidate(
+        candidates: list, blacklist: set, whitelist: set, replacement: Optional[set] = None, *, plan=None, exchange=False, day=None
+    ) -> Optional[dict]:
         """N > blacklist > R > explicit replacement; unknown names are protected."""
         replacement = replacement or set()
         limited = single_copy_cards()
@@ -802,7 +827,8 @@ class ProduceShoppingAuto(CustomAction):
             if not item.get("name_key") or item.get("name_confidence", 0) < 0.55:
                 continue
             if item["name_key"] in limited:
-                if (item.get("owned_count") or 0) > 1:
+                copies = item.get("owned_count") or 0
+                if copies > 1 and (not plan or plan.discard(card_from_tile(item), copies, exchange=exchange) is not None):
                     item["delete_rank"] = 4
                     eligible.append(item)
                 continue
@@ -825,8 +851,18 @@ class ProduceShoppingAuto(CustomAction):
                 item["delete_rank"] = 0
             else:
                 continue
+            if plan:
+                score = plan.discard(
+                    card_from_tile(item), item.get("owned_count") or 1, replacement=item["name_key"] in replacement, exchange=exchange
+                )
+                if score is None:
+                    continue
+                item["route_discard"] = score
             eligible.append(item)
 
+        if plan and not exchange and eligible and plan.save_donors(day, map(card_from_tile, eligible)):
+            logger.info("选拔后续仍需换牌，保留换出牌，优先清理眠気或多余的限一副本")
+            eligible = [i for i in eligible if i["name_key"] == "眠気" or i["delete_rank"] == 4]
         return max(eligible, key=ProduceShoppingAuto._removal_key, default=None)
 
     @staticmethod
@@ -834,6 +870,7 @@ class ProduceShoppingAuto(CustomAction):
         return (
             item["delete_rank"],
             1 if item["delete_rank"] == 0 and cultivation_rarity(item["name_key"], item["rarity"]) == "SR" else 0,
+            item.get("route_discard", 0),
             item["name_confidence"],
             -item["box"][1],
             -item["box"][0],
@@ -865,7 +902,7 @@ class ProduceShoppingAuto(CustomAction):
             return None
         matched = matches[0]
         verified = dict(selected, name=matched.matched_name, rarity=matched.rarity, name_confidence=1.0, identity_verified=True)
-        return self._choose_delete_candidate([verified], blacklist, whitelist, replacement)
+        return self._choose_delete_candidate([verified], blacklist, whitelist, replacement, plan=current_plan(context))
 
     def _probe_removal_candidates(self, context, candidates, blacklist, whitelist, replacement, *, change=False, strict=True, incumbent=None):
         from custom.removal import read_selected_card, selected_card_box_matches

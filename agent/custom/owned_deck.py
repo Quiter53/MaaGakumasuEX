@@ -280,6 +280,9 @@ class RowCounts:
 
 class OwnedDeckReader:
     stable_page = staticmethod(same_page)
+    # A preference against duplicates only needs positive sightings. Hard
+    # single-copy and version constraints still inspect unresolved details.
+    visual_only = False
 
     def __init__(self, context):
         self.context = context
@@ -337,7 +340,7 @@ class OwnedDeckReader:
                     art = match(image, cell["box"])
                     if art:
                         cell["name_key"] = normalize_card_name(art["name"])
-        if wanted and set(wanted) <= {c["name_key"] for row in rows for c in row}:
+        if self.visual_only or (wanted and set(wanted) <= {c["name_key"] for row in rows for c in row}):
             return rows
         for row in rows:
             for cell in row:
@@ -369,7 +372,7 @@ class OwnedDeckReader:
         visible = RowCounts(total, wanted)
         visible.add(rows)
         counts = visible.result()
-        if len(counts) == len(set(wanted)):
+        if len(counts) == len(set(wanted)) or (self.visual_only and sum(map(len, rows)) == total):
             return counts
         # The drawer can remember a previous scroll position. Two stable
         # backward drags establish the top without assuming a fresh open.
@@ -401,7 +404,7 @@ class OwnedDeckReader:
                 rows = self.resolve_unknowns(image, rows, wanted)
                 tracker.add(rows)
             counts = tracker.result()
-            if len(counts) == len(set(wanted)):
+            if len(counts) == len(set(wanted)) or (self.visual_only and sum(map(len, tracker.rows)) == tracker.total):
                 # Positive observations already prove ownership. Zero is
                 # emitted only after all total cards are accounted for.
                 break
@@ -434,7 +437,7 @@ class OwnedDeckReader:
                 return Inspection(None, True)
             self.click(box)
             opened = True
-            logger.info("检查限一张卡牌的持有情况")
+            logger.info("核对选拔卡组中的同名牌" if self.visual_only else "检查限一张卡牌的持有情况")
             current = None
             for _ in range(5):
                 current = self.stable()

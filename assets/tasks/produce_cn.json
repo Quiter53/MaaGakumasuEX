@@ -28,6 +28,22 @@
       "default_check": true,
       "doc": "$培育说明",
       "label": "$开始培育"
+    },
+    {
+      "name": "刷小饮料开局-zh_CN",
+      "entry": "ProduceDrinkOpening",
+      "option": [
+        "小饮料开局局数上限",
+        "培育偶像-zh_CN",
+        "跳过选择偶像"
+      ],
+      "resource": [
+        "插件版汉化",
+        "DMM插件汉化版"
+      ],
+      "default_check": false,
+      "doc": "$刷小饮料开局说明",
+      "label": "$刷小饮料开局"
     }
   ],
   "option": {

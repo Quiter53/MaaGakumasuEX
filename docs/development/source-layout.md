@@ -7,9 +7,18 @@ agent/custom/
 ├─ action/produce.py       培育动作导出入口，保持框架注册与旧类名可用
 ├─ reco/                  自定义识别入口，包括 HIF
 ├─ hif.py                 HIF 共用页面识别、布局与日程辅助函数
+├─ hif_selection_route.py HIF 选拔日期、体力、授业与行动入口
+├─ hif_deck.py            选拔日程、选牌、换牌和删牌规则，供 Lab 共用
+├─ hif_exam.py            三色审查线、选课、考试分色奖励和星数，供 Lab 共用
+├─ hif_review.py          选拔属性、加成、审查顺序、徽章读数及选课日志
+├─ hif_cards.json         牌的基础效果与限次属性，由 tools/export_hif_card_traits.py 导出
+├─ hif_build.py           从任务设置、候选行与持牌页组装选拔决策
 ├─ produce/
 │  ├─ events.py           初、NIA 事件基类和剧本差异
 │  ├─ options.py          工作、三选项、试镜及 HIF 属性/外出选项
+│  ├─ drink_opening.py    独立刷小饮料开局任务、进课和退局确认
+│  ├─ opening_items.py    获取提示及持有 P 道具列表的连续页校验
+│  ├─ opening_items.json  P 道具名称，由 tools/export_opening_items.py 导出
 │  ├─ battle.py           初、NIA、HIF 共用出牌策略
 │  ├─ rewards.py          奖励选牌、HIF 换牌目标和原牌选择
 │  ├─ shop.py             商店、删牌、HIF 幕间购物及商店进出

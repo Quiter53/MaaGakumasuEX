@@ -4018,5 +4018,40 @@
     "Add",
     "追加",
     "新增規則"
+  ],
+  "HIF做卡目标": [
+    "Target skills",
+    "目標カード",
+    "做卡目標"
+  ],
+  "HIF过渡牌选择": [
+    "Choose a temporary scorer",
+    "火力札の選択",
+    "選擇過渡牌"
+  ],
+  "留空时沿用回忆目标或白名单": [
+    "Defaults to memory targets or the allowlist",
+    "空欄ならメモリー目標または優先リストを使用",
+    "留空時沿用回憶目標或白名單"
+  ],
+  "选择选拔阶段要保留的牌和强化状态。留空时沿用回忆目标或白名单。": [
+    "Choose cards to keep and their upgrades. Leave empty to use memory targets or the allowlist.",
+    "選抜で残すカードと強化状態を指定します。空欄ならメモリー目標または優先リストを使用します。",
+    "選擇選拔階段要保留的牌和強化狀態。留空時沿用回憶目標或白名單。"
+  ],
+  "选择一张过渡打分牌，选拔期间保留。": [
+    "Choose one scoring skill to keep throughout qualifiers.",
+    "選抜で残す火力札を1枚選んでください。",
+    "選擇一張過渡打分牌，選拔期間保留。"
+  ],
+  "选择过渡牌": [
+    "Choose a temporary scorer",
+    "火力札の選択",
+    "選擇過渡牌"
+  ],
+  "选拔目标可选 R、SR 和 SSR 普通技能牌": [
+    "Choose R, SR or SSR regular skills",
+    "通常のR、SR、SSRスキルカードを選択できます",
+    "選拔目標可選 R、SR 和 SSR 普通技能牌"
   ]
 }

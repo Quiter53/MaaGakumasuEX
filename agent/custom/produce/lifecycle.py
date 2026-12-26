@@ -5,8 +5,8 @@ import time
 from utils import logger
 from maa.context import Context
 from maa.custom_action import CustomAction
-from maa.agent.agent_server import AgentServer
 from custom.dialog_safety import connection_dialog
+from maa.agent.agent_server import AgentServer
 
 from . import shared
 
@@ -35,8 +35,8 @@ class ProduceLoadCardLists(CustomAction):
     """Print one deterministic list summary when a Produce task starts."""
 
     def run(self, context: Context, argv: CustomAction.RunArg) -> bool:
-        from custom.produce.memory.modes import initialize
         from custom.policy_experiment import configure
+        from custom.produce.memory.modes import initialize
 
         if _kanae_unavailable(context):
             logger.error("冰渡香名江目前仅可在「初」培育。请选择「初」或更换偶像。")
@@ -48,6 +48,9 @@ class ProduceLoadCardLists(CustomAction):
 
         try:
             initialize(context)
+            from custom.hif_build import describe
+
+            describe(context)
         except (ValueError, TypeError) as error:
             logger.warning(f"培育模式设置无效：{error}；请先选择目标再开始")
             return False

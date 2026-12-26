@@ -7,10 +7,10 @@ from typing import Any, Dict, List, Optional
 
 import numpy as np
 from utils import logger
-from custom.cultivation_hud import read_schedule_health
 from maa.context import Context
 from custom.params import action_params
 from maa.custom_action import CustomAction
+from custom.cultivation_hud import read_schedule_health
 from maa.agent.agent_server import AgentServer
 
 from . import shared
@@ -597,6 +597,7 @@ class ProduceHIFAttributeBase(CustomAction):
                     if row is None:
                         logger.warning(f"HIF{label}: 未确认路线所需选项，保留页面")
                         return False
+                    option = rows.index(row) + 1
                 if clicked_stage == stage and clicks >= 3:
                     break
                 box = list(row[1])
@@ -686,7 +687,8 @@ class ProduceHIFChooseClassAuto(ProduceHIFAttributeBase):
 
 @AgentServer.custom_action("ProduceHIFChooseCourseAuto")
 class ProduceHIFChooseCourseAuto(ProduceHIFAttributeBase):
-    def _lesson_attribute(self, context, image, rows, event_text):
+    @staticmethod
+    def course_options(context, image, rows):
         from custom.hif import hif_course_sp_roi
         from custom.event_templates import HIF_TEMPLATES
 
@@ -695,14 +697,18 @@ class ProduceHIFChooseCourseAuto(ProduceHIFAttributeBase):
         recognizer = ProduceChooseNIAEventAuto()
         recognizer.SP_TEMPLATE = HIF_TEMPLATES["SP"]
         recognizer.SP_TEMPLATE_PARAMS = {"threshold": 0.85}
-        order = self._attribute_order(context)
         courses = []
         for attribute, box, *_ in rows:
-            if attribute not in order.values():
+            if attribute not in ("Vo", "Da", "Vi"):
                 continue
             # Only the verified course tile; never search other event icons.
             sp = recognizer._get_sp_course(context, image, hif_course_sp_roi(image, rows, box))
             courses.append({"attribute": attribute, "SP": sp})
+        return courses
+
+    def _lesson_attribute(self, context, image, rows, event_text):
+        order = self._attribute_order(context)
+        courses = self.course_options(context, image, rows)
         # HIF SP rewards take precedence over every normal course. Attribute
         # scores and teacher suggestions do not override this six-level order.
         available = "/".join(f"{course['attribute']}={'SP' if course['SP'] else '普通'}" for course in courses)

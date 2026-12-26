@@ -1,10 +1,10 @@
 """Qualifier routing uses observed dates and current task scope."""
 
+import sys
 import copy
 import json
-from pathlib import Path
-import sys
 from types import SimpleNamespace as NS
+from pathlib import Path
 from unittest.mock import Mock, patch
 
 import numpy as np
@@ -88,7 +88,26 @@ def test_qualifier_uses_calendar_only_without_a_user_file(builtin):
         assert not route.default_route(builtin)
         assert bool(route.active_profile(builtin)) == enabled
         if not enabled:
-            assert route.schedule(builtin, builtin.image) is None
+            with patch.object(route, "read_progress", return_value=route.Progress(1, 5, 2)):
+                assert route.schedule(builtin, builtin.image) is None
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+@pytest.mark.parametrize("has_supply", [True, False])
+def test_first_day_requires_supply_even_with_a_personal_calendar(builtin, enabled, has_supply):
+    cfg = {**profile(), "enabled": enabled}
+    cfg["days"][0] = "shop"
+    route.CONFIG_PATH.write_text(json.dumps(cfg), encoding="utf-8")
+    tiles = {"shop": [140, 1060, 60, 30], "guidance": [500, 1060, 60, 30]}
+    if has_supply:
+        tiles["supply"] = [330, 1060, 60, 30]
+    with patch.object(route, "read_progress", return_value=route.Progress(1, 6, 1)), \
+         patch.object(route, "read_activity_tiles", return_value=tiles):
+        assert route.schedule(builtin, builtin.image) is has_supply
+    if has_supply:
+        builtin.tasker.controller.post_click.assert_called_once_with(360, 1075)
+    else:
+        builtin.tasker.controller.post_click.assert_not_called()
 
 
 @pytest.mark.parametrize("node,override", [

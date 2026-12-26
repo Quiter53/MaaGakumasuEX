@@ -84,6 +84,7 @@ internal static class Round5Checks
             }
             catch (Exception e) { Check(false, "task option exception " + name + ": " + (e.InnerException ?? e)); }
         }
+        HifQualifierChecks.Run(vm, probe, panel, output, Check);
         var delay = (MaaInterface.MaaInterfaceSelectOption)factory.Invoke(null, ["出牌后额外等待"])!;
         var validate = typeof(TaskQueueViewModel).GetMethod("ValidateOptionsRecursive", BindingFlags.NonPublic | BindingFlags.Static)!;
         foreach (var text in new[] { "-1", "5.01", "NaN", "Infinity", "1.234", "abc" })

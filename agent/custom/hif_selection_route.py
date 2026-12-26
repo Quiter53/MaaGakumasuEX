@@ -1,36 +1,29 @@
 """HIF qualifier calendar and optional custom route, anchored to the exam countdown."""
 
-import json
 import re
+import json
 import time
 import unicodedata
-from dataclasses import dataclass
 from pathlib import Path
+from dataclasses import dataclass
 
-from maa.agent.agent_server import AgentServer
-from maa.custom_action import CustomAction
-from maa.custom_recognition import CustomRecognition
 from utils import logger
+from maa.custom_action import CustomAction
+from maa.agent.agent_server import AgentServer
+from maa.custom_recognition import CustomRecognition
 
-from .cultivation_hud import read_health
-from .frame_geometry import reference_frame
-from .hif import _next_targets, _ocr, read_hif_events
+from .hif import _ocr, _next_targets, read_hif_events
 from .params import action_params
+from .hif_deck import DEFAULT_DAYS, OUTING_BUDGET
+from .hif_build import settings, current_plan
+from .frame_geometry import reference_frame
+from .cultivation_hud import read_health
 
 ROOT = Path(__file__).resolve().parents[2]
 CONFIG_PATH = ROOT / "config/hif_selection_route.json"
 DEFAULT_PATH = ROOT / "tools/hif_selection_route.example.json"
 EXAM_DAYS = (7, 13, 20)
-DEFAULT_DAYS = (
-    "supply", "lesson", "class", "lesson", "outing", "class", "exam",
-    "supply", "lesson", "class", "lesson", "guidance", "exam",
-    "supply", "lesson", "supply", "class", "lesson", "shop", "exam",
-)
-# Budget both SP lessons after each exam. Recheck the last class + SP on day 16.
-SP_COST, CLASS_COST = 8, 5
-EXAM_BUDGET = SP_COST * 2 + CLASS_COST
-OUTING_BUDGET = {8: EXAM_BUDGET, 14: EXAM_BUDGET, 16: CLASS_COST + SP_COST}
-ACTION_NAMES = {"supply": "补给", "lesson": "公开课程", "class": "授业", "outing": "外出",
+ACTION_NAMES = {"supply": "支给", "lesson": "公开课程", "class": "授业", "outing": "外出",
                 "guidance": "特别指导", "shop": "咨询"}
 ATTRIBUTES = ("Vo", "Da", "Vi")
 ACTIVITIES = {"supply", "outing", "lesson", "class", "guidance", "shop", "exam"}
@@ -108,8 +101,8 @@ def qualifier_task(context):
 
 
 def active_profile(context):
-    # Only a user profile may override reward, shopping and P-item preferences.
-    if not CONFIG_PATH.is_file() or not qualifier_task(context):
+    # A named UI route takes precedence for this one task. Never edit the file.
+    if not CONFIG_PATH.is_file() or not qualifier_task(context) or settings(context):
         return None
     try:
         data = validate_profile(json.loads(CONFIG_PATH.read_text(encoding="utf-8-sig")))
@@ -119,8 +112,8 @@ def active_profile(context):
 
 
 def default_route(context):
-    # An explicitly disabled route file retains the legacy event picker.
-    return not CONFIG_PATH.is_file() and qualifier_task(context)
+    # Disabling the calendar keeps the legacy event picker after day 1.
+    return bool(settings(context)) or (not CONFIG_PATH.is_file() and qualifier_task(context))
 
 
 def default_action(day, health=None):
@@ -176,10 +169,12 @@ def read_activity_tiles(context, image):
 @AgentServer.custom_recognition("ProduceHIFSelectionSchedule")
 class ProduceHIFSelectionSchedule(CustomRecognition):
     def analyze(self, context, argv):
-        if not default_route(context) and active_profile(context) is None:
+        if not qualifier_task(context):
             return None
         progress = read_progress(context, argv.image)
         if progress is None or progress.day in EXAM_DAYS:
+            return None
+        if progress.day != 1 and not default_route(context) and active_profile(context) is None:
             return None
         prompt = _ocr(context, argv.image, [120, 820, 480, 85], ["行動を選択してください", "请选择行动", "請選擇行動"])
         if prompt and (read_activity_tiles(context, argv.image)
@@ -270,6 +265,8 @@ def _click(context, box):
 
 
 def _guidance_action(context, image, progress, profile, state):
+    if progress.day == 1:
+        return "supply"
     if not profile["swap_guidance_if_missing"] or progress.day not in (12, 19):
         return profile["days"][progress.day - 1]
     if progress.day == 19:
@@ -277,8 +274,8 @@ def _guidance_action(context, image, progress, profile, state):
         # A resumed day-19 run without that evidence reads its current deck.
         if state.get("day12_completed") == "guidance":
             return "shop"
-    from .card_visual import normalize_card_name
     from .owned_deck import OwnedDeckReader
+    from .card_visual import normalize_card_name
 
     wanted = [normalize_card_name(name) for name in profile["guidance_targets"]]
     original_tiles = read_activity_tiles(context, image)
@@ -297,28 +294,96 @@ def _guidance_action(context, image, progress, profile, state):
     return "shop"
 
 
+def _ready_guidance(context, image, progress, plan):
+    """A configured target alone does not prove it can be customized yet."""
+    from .hif_build import card_from_tile
+    from .owned_deck import OwnedDeckReader
+    from .customization import targets
+    from .cultivation_hud import read_points
+
+    configured = targets(context)
+    wanted = {t["key"] for t in configured} & plan.core
+    wanted = {name for name in wanted if plan.exchange_version(name) is not False}
+    if not plan.ready_for_guidance(progress.day, len(wanted)):
+        return False
+    original = read_activity_tiles(context, image)
+    if not {"guidance", "shop"} <= original.keys():
+        raise RouteError("未同时确认特别指导与咨询入口")
+
+    def same(frame):
+        tiles = read_activity_tiles(context, frame)
+        return read_progress(context, frame) == progress and all(_same_box(box, tiles.get(k)) for k, box in original.items())
+
+    ready = set()
+
+    class ReadyReader(OwnedDeckReader):
+        def resolve_unknowns(self, frame, rows, wanted=None):
+            resolved = super().resolve_unknowns(frame, rows, wanted)
+            for row in resolved:
+                for cell in row:
+                    if cell.get("name_key") in wanted and card_from_tile(cell, frame).upgraded is True:
+                        ready.add(cell["name_key"])
+            return resolved
+
+    reader = ReadyReader(context)
+    inspection = reader.inspect(wanted, same)
+    if not inspection.restored or context.tasker.stopping:
+        raise RouteError("检查自定义目标后，未恢复到原选拔日程")
+    if not plan.ready_for_guidance(progress.day, len(ready)):
+        logger.info(f"选拔仅确认 {len(ready)} 种已强化的自定义目标，改去咨询")
+        return False
+    costs = [
+        option["costs"][0] for target in configured if target["key"] in ready
+        for option, count in zip(target["spec"]["options"], target["counts"]) if count
+    ]
+    points = read_points(context, image)
+    if costs and points is not None and points < min(costs) and read_points(context, _capture(context)) == points:
+        logger.info(f"选拔 {points} P 低于目标首笔自定义最低价 {min(costs)} P，改去咨询")
+        return False
+    return True
+
+
 def schedule(context, image):
     """None means inactive; False means an active route lacks current evidence."""
     try:
         profile = active_profile(context)
-        if profile is None and not default_route(context):
+        opening_only = profile is None and not default_route(context)
+        if opening_only and not qualifier_task(context):
             return None
         first = read_progress(context, image)
+        if opening_only and (first is None or first.day != 1):
+            return None
         time.sleep(0.2)
         current = _capture(context)
         progress = read_progress(context, current)
         if progress is None or progress != first:
             raise RouteError("未读清选拔考试序号和剩余日数")
         state = _state(context)
-        if state.get("day", 0) > progress.day or (progress.day == 1 and state.get("exam") != 1):
+        if state.get("day", 0) > progress.day or progress.day == 1:
             state = {}
         if state.get("day") == 12 and progress.day > 12 and state.get("action") in ("guidance", "shop"):
             state["day12_completed"] = state["action"]
         health = None
+        plan = current_plan(context) if profile is None else None
+        for name in ("chosen_attribute", "trouble_class", "prefer_sleep"):
+            state.pop(name, None)
         if profile is None:
-            if progress.day in OUTING_BUDGET:
+            if progress.day in OUTING_BUDGET or (plan and plan.budget(progress.day)):
                 health = read_health(context, current)
             action = default_action(progress.day, health)
+            if plan:
+                if plan.budget(progress.day) and health is None:
+                    raise RouteError(f"第 {progress.day} 日尚未读清体力")
+                guided = state.get("day12_completed") == "guidance"
+                possible = progress.day == 19 or (progress.day == 12 and plan.route != "side")
+                guide = possible and not guided and _ready_guidance(context, current, progress, plan)
+                from .hif_review import activity_needs
+
+                hp = health[0] if health else None
+                needs = activity_needs(context, plan, progress, (image, current), hp)
+                action = plan.activity(progress.day, hp, guidance=guide, guided=guided, needs=needs)
+                if action == "outing":
+                    state["prefer_sleep"] = plan.prefer_sleep(progress.day, needs)
         else:
             action = _guidance_action(context, current, progress, profile, state)
         if action == "exam":
@@ -326,6 +391,7 @@ def schedule(context, image):
             return False
         if action in ("lesson", "class"):
             label = "レッスン" if action == "lesson" else "授業"
+            first_frame = current
             before = read_hif_events(context, current, label)
             time.sleep(0.2)
             current = _capture(context)
@@ -335,12 +401,19 @@ def schedule(context, image):
             if profile is None and any(len(rows) != 3 or {r[0] for r in rows} != set(ATTRIBUTES) for rows in (before, after)):
                 raise RouteError(f"第 {progress.day} 日未完整确认三项属性")
             handler = lesson_handler(profile, progress.day, action)
-            attribute = handler._lesson_attribute(context, current, after, label)
+            decision = None
+            if plan:
+                from .hif_review import plan_course
+
+                decision = plan_course(context, plan, progress.day, (first_frame, current), (before, after))
+            attribute = decision.choice.color if decision else handler._lesson_attribute(context, current, after, label)
+            if plan and attribute:
+                state["chosen_attribute"] = attribute
             box = next((list(row[1]) for row in after if row[0] == attribute), None)
             old = next((list(row[1]) for row in before if row[0] == attribute), None)
         else:
             # The optional deck inspection can open a drawer and restore the page.
-            before = read_activity_tiles(context, _capture(context) if profile else current)
+            before = read_activity_tiles(context, _capture(context) if profile or plan else current)
             time.sleep(0.2)
             current = _capture(context)
             after = read_activity_tiles(context, current)
@@ -350,13 +423,18 @@ def schedule(context, image):
             if health is not None:
                 if read_health(context, current) != health:
                     raise RouteError("选择行动前体力读数不一致")
-                logger.info(f"HIF 选拔第 {progress.day} 日体力 {health[0]}/{health[1]}，后续课程预留 {OUTING_BUDGET[progress.day]} 点")
+                reserve = plan.budget(progress.day) if plan else OUTING_BUDGET[progress.day]
+                logger.info(f"HIF 选拔第 {progress.day} 日体力 {health[0]}/{health[1]}，后续课程预留 {reserve} 点")
         if not _same_box(old, box):
             raise RouteError(f"第 {progress.day} 日未确认 {action} 的稳定按钮")
         from .produce.shop import ProduceShoppingAuto
 
         ProduceShoppingAuto._reset_visit(context)
         state.update(day=progress.day, exam=progress.exam, remaining=progress.remaining, action=action)
+        if plan and action == "class":
+            hp = read_health(context, current)
+            verified = hp[0] if hp and read_health(context, first_frame) == hp else None
+            state["trouble_class"] = plan.trouble_class(progress.day, verified, needs)
         _save_state(context, state)
         logger.info(f"HIF 选拔第 {progress.day} 日（考试 {progress.exam} 剩余 {progress.remaining} 日）：{ACTION_NAMES[action]}")
         if not _click(context, box):
@@ -376,10 +454,19 @@ def lesson_handler(profile, day, action):
 
     base = ProduceHIFChooseCourseAuto if action == "lesson" else ProduceHIFChooseClassAuto
     if profile is None:
-        if action == "lesson":
-            return base()
+        class QualifierAttribute(base):
+            def _lesson_attribute(self, context, image, rows, event_text):
+                if day is None and settings(context):
+                    state = _state(context)
+                    attr = state.get("chosen_attribute")
+                    if state.get("action") == action and attr in ATTRIBUTES and state.get("day") in range(1, 21):
+                        return attr
+                return super()._lesson_attribute(context, image, rows, event_text)
 
-        class QualifierClass(base):
+        if action == "lesson":
+            return QualifierAttribute()
+
+        class QualifierClass(QualifierAttribute):
             @staticmethod
             def _strategy(context):
                 # Use the selected idol's effect, independent of the main battle settings.
@@ -387,6 +474,21 @@ def lesson_handler(profile, day, action):
                 params = action_params(node.get("action", {}).get("param", {}).get("custom_action_param"))
                 second = params.get("effect") in ("感性·集中", "理性·干劲", "非凡·全力")
                 return {"lesson_attribute": "first", "lesson_option": 2 if second else 1}
+
+            def _lesson_option(self, context, image, rows, option):
+                plan = current_plan(context)
+                state = _state(context) if plan else {}
+                trouble = state.get("trouble_class", plan.change_class) if plan and state.get("action") == "class" else plan and plan.change_class
+                if trouble and len(rows) == 3:
+                    # This badge belongs to the third class choice only. Do not
+                    # apply the rule to a course, outing, or generic event.
+                    x, y, w, _ = map(int, rows[2][1])
+                    roi = [max(0, x + w - 215), max(0, y - 40), min(225, 720 - max(0, x + w - 215)), 78]
+                    if _ocr(context, image, roi, ["トラブル追加", "追加麻烦", "追加麻煩"]):
+                        logger.info("HIF 选拔授业选择带麻烦标记的换牌项，保留体力")
+                        return rows[2]
+                    return None
+                return super()._lesson_option(context, image, rows, option)
 
         return QualifierClass()
 
@@ -472,7 +574,14 @@ def options(context, argv):
             if outing_header(context, image):
                 from .outing import choose_outing
 
-                choose_outing(context, image)
+                plan = current_plan(context)
+                state = _state(context) if plan else {}
+                if plan and (state.get("prefer_sleep") if state.get("action") == "outing" else plan.route == "ss"):
+                    choose_outing(context, image, prefer_sleep=True)
+                elif plan and plan.route == "side":
+                    choose_outing(context, image, prefer_free=True)
+                else:
+                    choose_outing(context, image)
                 return True
             return None
 
@@ -538,10 +647,18 @@ def item_page(context, image):
     return bool(_ocr(context, image, [70, 580, 580, 85], ["獲得するPアイテムを選択してください"]) or selected_item(context, image))
 
 
+def item_profile(context):
+    if settings(context):
+        return {"items": {"pouch": ["ポーチ(黄)", "ポーチ(赤)", "ポーチ(緑)"],
+                          "mascot": ["ロボ", "もじゃ", "インコ", "うさぎ"],
+                          "decoration": ["花ロボ", "メダルもじゃ", "花", "メダル", "羽", "リボン"]}}
+    return active_profile(context)
+
+
 @AgentServer.custom_recognition("ProduceHIFSelectionItem")
 class ProduceHIFSelectionItem(CustomRecognition):
     def analyze(self, context, argv):
-        if active_profile(context) is not None and item_page(context, argv.image):
+        if item_profile(context) is not None and item_page(context, argv.image):
             return CustomRecognition.AnalyzeResult(box=[230, 1035, 270, 85], detail={"stage": "qualifier_item"})
         return None
 
@@ -589,7 +706,7 @@ def choose_item(candidates, profile):
 class ProduceHIFSelectionItemAuto(CustomAction):
     def run(self, context, argv):
         try:
-            profile = active_profile(context)
+            profile = item_profile(context)
             if profile is None:
                 return False  # The outer route retains the original picker when disabled.
             candidates = []

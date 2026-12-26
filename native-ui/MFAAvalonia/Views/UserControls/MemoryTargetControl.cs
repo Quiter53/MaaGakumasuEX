@@ -78,11 +78,13 @@ public interface ITargetEditor
 // A task-local option: serializes through the same Data/pipeline contract as other inputs.
 public static class MemoryTargetControl
 {
-    public static bool Handles(string? name) => name is "回忆卡选择" or "卡组选择";
+    public static bool Handles(string? name) => name is "回忆卡选择" or "卡组选择" or "HIF做卡目标" or "HIF过渡牌选择";
     public static Control Create(MaaInterface.MaaInterfaceSelectOption option, Action save, string? root=null)
     {
         root ??= AppPaths.InstallRoot;
         var deck=option.Name=="卡组选择";
+        var qualifier=option.Name is "HIF做卡目标" or "HIF过渡牌选择";
+        var bridge=option.Name=="HIF过渡牌选择";
         Control? row=null;
         List<CardListCard>? cards=null;
         List<MemoryTarget> Current() { try { return JsonConvert.DeserializeObject<List<MemoryTarget>>(option.Data.GetValueOrDefault("targets") ?? "[]") ?? []; } catch { return []; } }
@@ -91,6 +93,11 @@ public static class MemoryTargetControl
             try
             {
                 var items=JsonConvert.DeserializeObject<List<MemoryTarget>>(option.Data.GetValueOrDefault("targets") ?? "[]") ?? [];
+                if (qualifier)
+                {
+                    if (items.Count==0) return ExText.T(bridge ? "选择过渡牌" : "留空时沿用回忆目标或白名单");
+                    return string.Join("、", items.Select(t=>bridge ? t.Name : t.Name+" · "+ExText.T(t.Upgrade=="upgraded"?"已强化":t.Upgrade=="base"?"未强化":"强化不限")));
+                }
                 return items.Count==0 ? ExText.T("尚未选择目标；至少选择一张牌。") : string.Join("; ",items.Select(t=>$"{t.Name} · {ExText.T(t.Upgrade=="upgraded"?"已强化":t.Upgrade=="base"?"未强化":"强化不限")} · {ExText.T("绿豆至少")} {t.CustomMin}"));
             }
             catch { return ExText.T("目标配置无法读取，请重新选择。"); }
@@ -102,7 +109,7 @@ public static class MemoryTargetControl
         }
         row=TargetOptionRow.Create(option.Name ?? "", Preview, Summary, async ()=>
         {
-            var editor=new MemoryTargetDialog(root,deck,option.Data.GetValueOrDefault("targets") ?? "[]");
+            var editor=new MemoryTargetDialog(root,deck,option.Data.GetValueOrDefault("targets") ?? "[]",qualifier,bridge);
             var result=await TargetOptionRow.ShowAsync(row!, editor);
             if(result!=null) { option.Data["targets"]=result;save(); }
         });
@@ -143,19 +150,22 @@ public sealed class MemoryTargetDialog : UserControl, ITargetEditor
     public IReadOnlyList<CardListCard> Cards => _cards;
     private readonly List<CardListCard> _cards;
     private readonly bool _deck;
+    private readonly bool _qualifier;
+    private readonly bool _bridge;
+    private int MaxTargets => _bridge ? 1 : _qualifier ? 6 : 64;
     private readonly StackPanel _body=new() { Spacing=12 };
     private readonly StackPanel _footer=new() { Orientation=Orientation.Horizontal, Spacing=8, HorizontalAlignment=HorizontalAlignment.Right };
     private readonly TextBlock _status=new() { TextWrapping=TextWrapping.Wrap, Classes={ "lg-danger" } };
     private readonly string _root;
 
-    public MemoryTargetDialog(string root,bool deck,string saved)
+    public MemoryTargetDialog(string root,bool deck,string saved,bool qualifier=false,bool bridge=false)
     {
-        _root=root;_deck=deck;
-        Title=ExText.T(deck?"卡组选择":"回忆卡选择");
+        _root=root;_deck=deck;_qualifier=qualifier;_bridge=bridge;
+        Title=ExText.T(bridge?"HIF过渡牌选择":qualifier?"HIF做卡目标":deck?"卡组选择":"回忆卡选择");
         try { Targets=JsonConvert.DeserializeObject<List<MemoryTarget>>(saved) ?? []; }
         catch { Targets=[];_status.Text=ExText.T("原目标配置无法读取，请重新选择后保存。"); }
         Targets=deck ? Enumerable.Range(0,6).Select(i=>Targets.FirstOrDefault(t=>t.Slot==i)?.Copy() ?? new MemoryTarget {Slot=i}).ToList()
-            : Targets.Take(64).Select((t,i)=>new MemoryTarget {Slot=i,Name=t.Name,Upgrade=t.Upgrade,CustomMin=t.CustomMin}).ToList();
+            : Targets.Take(MaxTargets).Select((t,i)=>new MemoryTarget {Slot=i,Name=t.Name,Upgrade=bridge?"any":t.Upgrade,CustomMin=qualifier?0:t.CustomMin}).ToList();
         if(!deck && Targets.Count==0)Targets.Add(new MemoryTarget {Slot=0});
         _cards=MemoryTargetControl.LoadCards(root);
         if(_cards.Count==0)_status.Text=ExText.T("卡库加载失败");
@@ -177,7 +187,7 @@ public sealed class MemoryTargetDialog : UserControl, ITargetEditor
     public IEnumerable<CardListCard> Filter(int slot,string search="",string rarity="全部",int plan=0,string origin="全部")
     {
         var required=_deck ? (slot==0?"idol":slot==1?"support":"none") : "none";
-        return _cards.Where(c=>c.Origin==required && (required!="none" || c.Rarity!="LR") && (rarity=="全部" || c.Rarity==rarity)
+        return _cards.Where(c=>c.Origin==required && (required!="none" || c.Rarity!="LR") && (!_qualifier || c.Rarity is "R" or "SR" or "SSR") && (rarity=="全部" || c.Rarity==rarity)
             && (plan==0 || c.PlanType==plan) && (origin=="全部" || c.Origin==origin)
             && c.Name.Contains(search,StringComparison.OrdinalIgnoreCase));
     }
@@ -189,7 +199,9 @@ public sealed class MemoryTargetDialog : UserControl, ITargetEditor
     public int CustomLimit(string name) => _cards.FirstOrDefault(c=>c.Name==name)?.Rarity switch { "SSR"=>1,"SR" or "R"=>2,_=>0 };
     public string Serialize()
     {
+        if(_qualifier && !_bridge && !Targets.Any(t=>t.Name.Length>0)) return "[]";
         if(!Targets.Any(t=>t.Name.Length>0)) throw new InvalidDataException("至少选择一张目标卡。");
+        if(_bridge) Targets[0].Upgrade="any";
         if(Targets.Where(t=>t.Name.Length>0).Any(t=>!Filter(t.Slot).Any(c=>c.Name==t.Name))) throw new InvalidDataException("请重新选择目标：回忆卡和卡组后4格不允许 LR、角色卡或支援卡；前2格仅限对应来源。");
         if(Targets.Where(t=>t.Name.Length>0).Any(t=>t.CustomMin<0 || t.CustomMin>CustomLimit(t.Name) || !Filter(t.Slot).Any(c=>c.Name==t.Name) || !new[]{"any","base","upgraded"}.Contains(t.Upgrade))) throw new InvalidDataException("目标条件无效：R / SR 绿豆最多 2，SSR 最多 1。");
         var selected=Targets.Where(t=>t.Name.Length>0).ToList();
@@ -198,7 +210,7 @@ public sealed class MemoryTargetDialog : UserControl, ITargetEditor
     }
     public bool AddTarget()
     {
-        if(_deck || Targets.Count>=64)return false;
+        if(_deck || Targets.Count>=MaxTargets)return false;
         Targets.Add(new MemoryTarget {Slot=Targets.Count});ShowSlots();return true;
     }
     public void RemoveTarget(int slot)
@@ -227,8 +239,11 @@ public sealed class MemoryTargetDialog : UserControl, ITargetEditor
     public void ShowSlots()
     {
         _body.Children.Clear();_footer.Children.Clear();
-        _body.Children.Add(new TextBlock {Text=ExText.T(_deck?"只需填写需要的卡；同一份回忆包含全部已选目标才算达标。第1格为角色卡，第2格为支援卡，后4格为卡组卡。":"可添加多个目标，逐轮收集，全部保存后停止培育。每张卡分别设置强化和绿豆下限。"),TextWrapping=TextWrapping.Wrap,Classes={ "lg-sub" }});
-        if(!_deck)_body.Children.Add(new TextBlock {Text=ExText.T("保留优先级：目标卡＋钻石词条 ＞ 目标卡 ＞ 非目标卡＋钻石词条。已完成目标再次带钻出现也保留；中断后继续累计进度。"),TextWrapping=TextWrapping.Wrap,Classes={ "lg-muted" }});
+        var help = _qualifier
+            ? _bridge ? "选择一张过渡打分牌，选拔期间保留。" : "选择选拔阶段要保留的牌和强化状态。留空时沿用回忆目标或白名单。"
+            : _deck ? "只需填写需要的卡；同一份回忆包含全部已选目标才算达标。第1格为角色卡，第2格为支援卡，后4格为卡组卡。" : "可添加多个目标，逐轮收集，全部保存后停止培育。每张卡分别设置强化和绿豆下限。";
+        _body.Children.Add(new TextBlock {Text=ExText.T(help),TextWrapping=TextWrapping.Wrap,Classes={ "lg-sub" }});
+        if(!_deck && !_qualifier)_body.Children.Add(new TextBlock {Text=ExText.T("保留优先级：目标卡＋钻石词条 ＞ 目标卡 ＞ 非目标卡＋钻石词条。已完成目标再次带钻出现也保留；中断后继续累计进度。"),TextWrapping=TextWrapping.Wrap,Classes={ "lg-muted" }});
         var slots=new RowGridPanel { Name="MemoryTargetsGrid", Columns=_deck?3:2, MinColumnWidth=250, Spacing=12 };
         foreach(var target in Targets)
         {
@@ -245,19 +260,19 @@ public sealed class MemoryTargetDialog : UserControl, ITargetEditor
             Avalonia.Automation.AutomationProperties.SetName(upgrade,ExText.T("强化状态"));
             upgrade.SelectionChanged+=(_,_)=> {target.Upgrade=new[]{"any","base","upgraded"}[Math.Max(0,upgrade.SelectedIndex)];preview.Content=Preview(target);};
             var upgradeRow=new Grid {ColumnDefinitions=new ColumnDefinitions("*,Auto")};
-            upgradeRow.Children.Add(new TextBlock {Text=ExText.T("强化状态"),VerticalAlignment=VerticalAlignment.Center,FontSize=12.5});Grid.SetColumn(upgrade,1);upgradeRow.Children.Add(upgrade);box.Children.Add(upgradeRow);
+            upgradeRow.Children.Add(new TextBlock {Text=ExText.T("强化状态"),VerticalAlignment=VerticalAlignment.Center,FontSize=12.5});Grid.SetColumn(upgrade,1);upgradeRow.Children.Add(upgrade);if(!_bridge)box.Children.Add(upgradeRow);
             var count=new NumericUpDown {Minimum=0,Maximum=CustomLimit(target.Name),Increment=1,FormatString="0",Value=target.CustomMin,IsEnabled=target.Name.Length>0,Width=120};
             Avalonia.Automation.AutomationProperties.SetName(count,ExText.T("绿豆至少"));
             count.ValueChanged+=(_,_)=> {target.CustomMin=(int)(count.Value??0);preview.Content=Preview(target);};
             var countRow=new Grid {ColumnDefinitions=new ColumnDefinitions("*,Auto")};
             countRow.Children.Add(new StackPanel { VerticalAlignment=VerticalAlignment.Center, Children={ new TextBlock {Text=ExText.T("绿豆至少"),FontSize=12.5}, new TextBlock {Text=ExText.T($"0 为不限 · 上限 {CustomLimit(target.Name)}"),FontSize=11,Classes={ "lg-muted" }} } });
-            Grid.SetColumn(count,1);countRow.Children.Add(count);box.Children.Add(countRow);
+            Grid.SetColumn(count,1);countRow.Children.Add(count);if(!_qualifier)box.Children.Add(countRow);
             var clear=new Button {Classes={ "lg-sm","lg-danger-text" }, Content=ExText.T(_deck?"清空此格":"移除目标"),HorizontalAlignment=HorizontalAlignment.Right};
             clear.Click+=(_,_)=> {if(!_deck){RemoveTarget(target.Slot);return;}target.Name="";target.CustomMin=0;ShowSlots();};box.Children.Add(clear);
             slots.Children.Add(new GlassPanel { Classes={ "box" }, Padding=new Thickness(14), Content=box });
         }
         _body.Children.Add(slots);_body.Children.Add(_status);
-        if(!_deck){var add=new Button {Classes={ "lg-sm" }, Content=ExText.T("添加目标卡"),IsEnabled=Targets.Count<64};add.Click+=(_,_)=>AddTarget();_footer.Children.Add(add);}
+        if(!_deck && !_bridge){var add=new Button {Classes={ "lg-sm" }, Content=ExText.T("添加目标卡"),IsEnabled=Targets.Count<MaxTargets};add.Click+=(_,_)=>AddTarget();_footer.Children.Add(add);}
         var cancel=new Button {Content=ExText.T("取消"),MinWidth=88};cancel.Click+=(_,_)=>Close(null);
         var save=new Button {Classes={ "lg-primary" }, Content=ExText.T("保存目标"),MinWidth=100};save.Click+=(_,_)=> {try {Close(Serialize());}catch(Exception e){_status.Text=ExText.T(e.Message);}};
         _footer.Children.Add(cancel);_footer.Children.Add(save);
@@ -269,7 +284,7 @@ public sealed class MemoryTargetDialog : UserControl, ITargetEditor
         LiquidCardPicker.Open(this, new CardPickerOptions
         {
             Cards=_cards, Image=c=>CardImages.Get(_root,c), Title="选择目标卡牌",
-            Subtitle=_deck ? (slot==0?"第 1 格仅限角色卡":slot==1?"第 2 格仅限支援卡":"卡组卡不含 LR、角色卡和支援卡") : "回忆目标不含 LR、角色卡和支援卡",
+            Subtitle=_qualifier ? "选拔目标可选 R、SR 和 SSR 普通技能牌" : _deck ? (slot==0?"第 1 格仅限角色卡":slot==1?"第 2 格仅限支援卡":"卡组卡不含 LR、角色卡和支援卡") : "回忆目标不含 LR、角色卡和支援卡",
             Eligible=c=>allowed.Contains(c.Key),
             Initial=_cards.FirstOrDefault(c=>c.Name==Targets[slot].Name),
             Confirm=card=>{ Select(slot,card);ShowSlots(); },

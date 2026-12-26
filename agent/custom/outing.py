@@ -1,15 +1,15 @@
 """Preview neutral outing rows before committing a choice in ordinary cultivation."""
 
-from dataclasses import dataclass
 import re
 import time
+from dataclasses import dataclass
 
 from utils import logger
 
-from .cultivation_hud import read_health, read_points
-from .frame_geometry import reference_frame
 from .hif import _ocr, read_outing_choices
 from .ocr_text import compact_ocr
+from .frame_geometry import reference_frame
+from .cultivation_hud import read_health, read_points
 
 
 @dataclass(frozen=True)
@@ -19,6 +19,7 @@ class Offer:
     trouble: bool
     heal: int
     rewards: tuple
+    sleepy: bool = False
 
     def rank(self, low_health):
         # An upgrade of an owned card differs from drawing a pre-upgraded one.
@@ -73,7 +74,8 @@ def parse_offer(index, badge, text, delta, health):
         rewards.append("获得饮料")
     if not (recovery or heal or rewards):
         return None
-    return Offer(index, _cost(badge), _trouble(badge + text), heal, tuple(rewards))
+    sleepy = bool(re.search(r"眠気|睡意|困意", text))
+    return Offer(index, _cost(badge), _trouble(badge + text) or sleepy, heal, tuple(rewards), sleepy)
 
 
 def _texts(context, image, roi):
@@ -142,7 +144,7 @@ def _preview(context, image, index, badge, health, first_top=661):
     return parse_offer(index, badge, text, delta, health)
 
 
-def choose_outing(context, image):
+def choose_outing(context, image, *, prefer_sleep=False, prefer_free=False):
     """A single click previews a row. Only a verified orange row may be submitted."""
     from .produce.shared import _detect_disconnect_screen
 
@@ -220,7 +222,23 @@ def choose_outing(context, image):
     if not offers:
         logger.warning("外出未确认可用奖励，重新识别，不提交选项")
         return
-    best = max(offers, key=lambda offer: offer.rank(low))
+
+    def hif_sleep(offer):
+        # The qualifier's second outing has a trouble badge in the button
+        # instead of a card title in the preview. Require the full reward.
+        return offer.sleepy or (
+            len(boxes) == 3 and offer.index == 1 and offer.trouble and not offer.cost
+            and {"获得强化牌", "获得技能牌", "获得饮料"}.issubset(offer.rewards)
+        )
+
+    def rank(offer):
+        if prefer_free:
+            return (offer.heal if low else 0, not offer.cost and not offer.trouble, offer.rank(low))
+        if not prefer_sleep:
+            return offer.rank(low)
+        return (offer.heal if low else 0, hif_sleep(offer), offer.rank(low))
+
+    best = max(offers, key=rank)
     index = best.index
     if not observe() or not reveal(index) or selected != index:
         return
@@ -229,6 +247,10 @@ def choose_outing(context, image):
         return
     if len(offers) == 1:
         reason = "唯一确认可用的选项"
+    elif prefer_sleep and hif_sleep(best):
+        reason = "选拔用眠気补星，争取强化牌"
+    elif prefer_free and not best.cost and not best.trouble:
+        reason = "副卡精刷保留删牌积分"
     elif any(o.trouble for o in offers) and not best.trouble:
         reason = "避开麻烦牌"
     elif low and best.heal:

@@ -4,17 +4,17 @@ import sys
 import json
 import unittest
 from copy import deepcopy
-from pathlib import Path
 from types import SimpleNamespace
+from pathlib import Path
 from unittest.mock import Mock, patch
 
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "agent"))
-from custom.produce.rewards import ProduceChooseRewardAuto
 from custom.produce.shop import ProduceShoppingAuto
 from custom.produce.shared import _REWARD_BUDGETS, _reset_produce_card_run_state
+from custom.produce.rewards import ProduceChooseRewardAuto
 from custom.action.challenge import ChallengeAuto
 
 
@@ -131,6 +131,38 @@ class RewardRecoveryTest(unittest.TestCase):
         patch("custom.produce.shared._detect_disconnect_screen",
               side_effect=lambda c, i: "ProduceDisconnectError" if i[0, 0, 0] == Scene.IDS["error"] else None).start()
         patch.object(ProduceChooseRewardAuto, "_evaluate", side_effect=lambda c, i: c.cards(c, i)).start()
+
+    def test_last_refresh_loses_counter_but_new_whitelist_still_beats_ssr(self):
+        scene = Scene()
+        action = ProduceChooseRewardAuto()
+        before, after = scene.cards(None, None), scene.cards(None, None)
+        for card in before:
+            card.update(rarity="R", extra_action="no", priority=100)
+        after[1].update(name="wanted", name_key="wanted", rarity="R", extra_action="no", priority=100)
+        lists = {"blacklist": {"enabled": False, "cards": []}, "whitelist": {"enabled": True, "cards": ["wanted"]}}
+        with patch("custom.produce.shared._load_card_lists", return_value=lists), patch.object(
+            action, "_wait_for_stable_cards", side_effect=[(scene.frame(), before), (scene.frame(), after)]
+        ), patch.object(ProduceChooseRewardAuto, "_stable_action_counts", side_effect=[{"remove": 0, "refresh": 1}, {"remove": 0, "refresh": None}]), patch.object(
+            action, "_select", return_value=True
+        ) as select:
+            self.assertTrue(action.run(scene, None))
+        self.assertEqual("wanted", select.call_args.args[1]["name"])
+        self.assertEqual([action.REFRESH_BUTTON], scene.clicks)
+        budget = _REWARD_BUDGETS["refresh"]
+        self.assertEqual((0, 1, True), (budget.confirmed, budget.pending_before, budget.suspended))
+
+    def test_all_blocked_ssrs_do_not_prevent_refresh(self):
+        scene = Scene()
+        action = ProduceChooseRewardAuto()
+        lists = {"blacklist": {"enabled": True, "cards": ["blocked", "second", "third", "event"]},
+                 "whitelist": {"enabled": True, "cards": ["blocked"]}}
+        scene.on_click = lambda point: setattr(scene, "removed", point == action.REFRESH_BUTTON)
+        with patch("custom.produce.shared._load_card_lists", return_value=lists), patch.object(
+            ProduceChooseRewardAuto, "_stable_action_counts", side_effect=lambda c, i: {"remove": 0, "refresh": int(not c.removed)}
+        ), patch.object(action, "_select", return_value=True) as select:
+            self.assertTrue(action.run(scene, None))
+        self.assertEqual([action.REFRESH_BUTTON], scene.clicks)
+        self.assertEqual("allowed", select.call_args.args[1]["name"])
 
     def test_two_swallowed_confirmation_clicks_still_count_exactly_one_removal(self):
         scene = Scene(swallowed=2)

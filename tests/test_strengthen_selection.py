@@ -1,16 +1,15 @@
 """Event strengthening uses the requested tiers and the existing confirmation pipeline."""
 
-import itertools
 import json
-from pathlib import Path
+import itertools
 from types import SimpleNamespace as NS
+from pathlib import Path
 from unittest.mock import Mock, patch
 
 import numpy as np
 import pytest
-
-from custom.produce.rewards import ProduceChooseRewardAuto, ProduceChooseStrengthenAuto
 from custom.reward_layout import reward_card_row, strengthen_card_boxes
+from custom.produce.rewards import ProduceChooseRewardAuto, ProduceChooseStrengthenAuto
 
 
 def card(name, rarity, extra="no", index=0):
@@ -61,7 +60,7 @@ def test_grid_merges_recommendations_rejects_conflicts_and_clipped_rows():
 
 @pytest.mark.parametrize("outcome", [
     "normal", "whitelist_off", "moving", "scene_left", "disconnect", "stopped",
-    "confirm_absent", "left_after_click", "unrecognized", "all_gray",
+    "confirm_absent", "left_after_click", "unrecognized", "all_gray", "base_only", "base_and_safe",
 ])
 def test_strengthen_entry_owns_selection_and_only_then_confirms(outcome):
     context = Mock()
@@ -71,6 +70,13 @@ def test_strengthen_entry_owns_selection_and_only_then_confirms(outcome):
     candidates = [card("SSR+", "SSR", "yes"), card("white", "R", index=1)]
     candidates[0]["box"] = [82, 698, 116, 116]
     candidates[1]["box"] = [228, 844, 116, 116]
+    plan = None
+    if outcome.startswith("base_"):
+        from custom.hif_deck import Plan, Target
+
+        plan = Plan("main", "集中", (Target("愛嬌", "base"),))
+        candidates[0].update(name_key="愛嬌", name="愛嬌")
+        candidates[1].update(name_key=None if outcome == "base_only" else "ハイタッチ")
 
     def recognize(name, image):
         if name == "ProduceRecognitionCards":
@@ -82,12 +88,18 @@ def test_strengthen_entry_owns_selection_and_only_then_confirms(outcome):
     context.run_recognition.side_effect = recognize
     lists = {"whitelist": {"enabled": outcome != "whitelist_off", "cards": ["white"]}}
     with patch("custom.produce.shared._load_card_lists", return_value=lists), \
+         patch("custom.produce.rewards.current_plan", return_value=plan), \
          patch("custom.produce.shared._detect_disconnect_screen", return_value=outcome == "disconnect"), \
          patch("custom.produce.rewards.time.sleep"), \
          patch("custom.produce.rewards.deck_card_disabled", return_value=outcome == "all_gray"), \
          patch.object(ProduceChooseRewardAuto, "_evaluate", return_value=candidates) as evaluate, \
          patch.object(ProduceChooseRewardAuto, "_reward_frames_stable", side_effect=lambda before, after: before is not None and outcome != "moving"):
-        assert ProduceChooseStrengthenAuto().run(context, None)
+        assert ProduceChooseStrengthenAuto().run(context, None) == (outcome != "base_only")
+    if outcome == "base_only":
+        context.tasker.post_stop.assert_called_once()
+        context.tasker.controller.post_click.assert_not_called()
+        context.run_task.assert_not_called()
+        return
     if outcome in ("moving", "scene_left", "disconnect", "stopped", "unrecognized", "all_gray"):
         context.tasker.controller.post_click.assert_not_called()
         context.run_task.assert_not_called()
