@@ -12,7 +12,9 @@ from custom.scroll import scroll_list
 from custom.ocr_text import compact_ocr
 from custom.hif_build import rank_offers, current_plan
 from maa.custom_action import CustomAction
+from custom.hif_preview import white_ratio, selected_opening
 from custom.frame_geometry import reference_frame
+from custom.cultivation_hud import read_health, read_points
 from custom.event_templates import HIF_TEMPLATES
 from maa.agent.agent_server import AgentServer
 from custom.hif_selection_route import read_progress, qualifier_task, read_activity_tiles
@@ -29,12 +31,25 @@ class OpeningStop(RuntimeError):
     """Stop without inferring a failed roll from an observation failure."""
 
 
+class UndatedReceipt(OpeningStop):
+    """The target is legible, but its timing cannot authorize success."""
+
+
 @dataclass(frozen=True)
 class Screen:
     day: int
     box: tuple
     sp: bool | None = None
     dance: int | None = None
+
+
+def lesson_stamp(context, image):
+    """A post-lesson story can still have five days on the countdown."""
+    if not reference_frame(image):
+        return None
+    health = read_health(context, image)
+    points = read_points(context, image)
+    return (*health, points) if health and points is not None else None
 
 
 def dance_score(context, image):
@@ -44,6 +59,14 @@ def dance_score(context, image):
     pairs = [(compact_ocr(r.text), int(r.box[1]) + int(r.box[3]) // 2) for r in rows if r.score >= 0.93]
     current = [int(t) for t, y in pairs if 681 <= y <= 710 and re.fullmatch(r"\d{1,4}", t)]
     cap = [int(t.lstrip("/")) for t, y in pairs if 717 <= y <= 743 and re.fullmatch(r"/?\d{4}", t)]
+    # The slash can lower confidence even on a clear four-digit cap.
+    # A retry may only corroborate the same digits, never supply missing ones.
+    if len(current) == 1 and not cap:
+        lower = [row for row in rows if 717 <= row.box[1] + row.box[3] // 2 <= 743]
+        if len(lower) == 1 and lower[0].score >= 0.85 and re.fullmatch(r"/\d{4}", value := compact_ocr(lower[0].text)):
+            narrow = hif._ocr(context, image, [339, 712, 85, 35], [".*"])
+            if len(narrow) == 1 and narrow[0].score >= 0.96 and compact_ocr(narrow[0].text) == value[1:]:
+                cap = [int(value[1:])]
     if len(current) == len(cap) == 1 and 0 < current[0] <= cap[0] and 2000 <= cap[0] <= 5000:
         return current[0]
     return None
@@ -64,30 +87,95 @@ def gained(lesson, after):
     )
 
 
-def gain_overlay(context, image):
-    """Close the receipt window on the first public Da SP result.
+def _dance_header(image):
+    """Blue shoe and SP mark in the course badge replacing the countdown."""
+    if not reference_frame(image) or white_ratio(image[30:135, 39:180]) < 0.40:
+        return False
+    b, g, r = image[:150, :190].astype(np.int16).transpose(2, 0, 1)
+    blue = (b >= 157) & (g > 87) & (r < 170) & (b - r >= 67)
+    return 0.10 < blue[61:138, 74:141].mean() < 0.60 and 0.045 < blue[98:137, 142:176].mean() < 0.65
 
-    Stars and the two stat bubbles share a line above the gauges while
-    the previous day is still visible. A single support bonus is not a
-    lesson result. This cue can veto a late success, never approve a quit.
-    """
-    rows = hif._ocr(context, image, [10, 490, 571, 127], [".*"])
-    values = {}
+
+def _parse_results(rows):
+    results = []
+    for row in rows:
+        text = compact_ocr(row.text).rstrip("!。")
+        # Japanese OCR can return the simplified glyph for 昇.
+        match = re.fullmatch(r"(Vo|Da|Vi)\.?が(\d{1,3})上[昇异]した", text, re.IGNORECASE)
+        if not match or row.score < 0.85:
+            continue
+        x, y, w, h = map(int, row.box)
+        if not 300 <= x + w // 2 <= 425:
+            continue
+        results.append((match[1].lower(), int(match[2]), y + h // 2, (x, y, w, h)))
+    return results
+
+
+def _result_rows(context, image):
+    if not _dance_header(image) or white_ratio(image[968:1110, 90:630]) < 0.58:
+        return []
+    rows = _parse_results(hif._ocr(context, image, [200, 970, 335, 135], [".*"]))
+    if len(rows) >= 2:
+        return rows
+    # Some frames merge the blue shoe icon into the text. Retry without
+    # the icon, keeping both lines from one reading. Never splice the ROIs.
+    inner = _parse_results(hif._ocr(context, image, [244, 954, 301, 190], [".*"]))
+    if any(a[0] == b[0] and a[1] != b[1] for a in rows for b in inner):
+        return rows
+    if len(inner) > len(rows):
+        return inner
+    if not any(row[0] == "da" for row in rows) and any(row[0] == "da" for row in inner):
+        return inner
+    return rows
+
+
+def result_box(context, image):
+    """Only a complete two-line result can advance the dialogue."""
+    results = _result_rows(context, image)
+    if len(results) != 2 or not 25 <= abs(results[0][2] - results[1][2]) <= 65:
+        return None
+    dance = [r for r in results if r[0] == "da" and r[1] >= 60]
+    if len(dance) == 1 and any(r[0] in ("vo", "vi") and r[1] >= 20 for r in results):
+        return dance[0][3]
+    return None
+
+
+def _raised_dance(context, image, before):
+    """The first +60 is visible before the bonus ribbon on a full-width HUD."""
+    rows = hif._ocr(context, image, [265, 752, 196, 189], [".*"])
+    scores, ratios = [], []
     for row in rows:
         text = compact_ocr(row.text)
-        if row.score < 0.90 or not re.fullmatch(r"\+[1-9]\d{0,2}", text):
+        x, y, w, h = map(int, row.box)
+        mid = y + h // 2
+        if abs(x + w // 2 - 360) > 48:
             continue
-        x, y, width, height = map(int, row.box)
-        mid = x + width // 2
-        column = next((name for name, center in (("star", 70), ("Vo", 215), ("Da", 360), ("Vi", 505)) if abs(mid - center) <= 55), None)
-        if not column or column in values:
-            return False
-        values[column] = (int(text[1:]), y + height // 2)
-    if set(values) not in ({"star", "Vo", "Da"}, {"star", "Da", "Vi"}):
+        if row.score >= 0.93 and 793 <= mid <= 860 and 24 <= h <= 66 and re.fullmatch(r"\d{2,4}", text):
+            scores.append((int(text), mid))
+        elif row.score >= 0.90 and 865 <= mid <= 931 and re.fullmatch(r"\d{1,3}(?:\.\d)?%", text):
+            ratios.append(mid)
+    return len(scores) == len(ratios) == 1 and scores[0][0] >= before + 60 and 48 <= ratios[0] - scores[0][1] <= 95
+
+
+def gain_overlay(context, image, before=None):
+    """Stop dating new receipts at the actual Da result, never at SELECT.
+
+    This can only veto a success. Quitting still needs a later schedule,
+    the measured Da increase, and a complete negative inventory.
+    """
+    if not _dance_header(image):
         return False
-    heights = [v[1] for v in values.values()]
-    secondary = "Vo" if "Vo" in values else "Vi"
-    return values["star"][0] >= 30 and values["Da"][0] >= 60 and values[secondary][0] >= 20 and max(heights) - min(heights) <= 17
+    if before is not None and _raised_dance(context, image, before):
+        return True
+    # The blue bonus banner scrolls horizontally before the final summary.
+    b, g, r = image[965:1050, 250:470].astype(np.int16).transpose(2, 0, 1)
+    if ((b >= 157) & (g > 87) & (r < 170) & (b - r >= 67)).mean() > 0.42:
+        banner = hif._ocr(context, image, [0, 920, 720, 169], ["ボーナス"])
+        if any(row.score >= 0.90 and "メータボーナス" in compact_ocr(row.text) for row in banner):
+            return True
+    # A legible primary gain alone can rule out a later hit, but can't
+    # advance, declare failure, or authorize a retirement.
+    return any(name == "da" and value >= 60 for name, value, *_ in _result_rows(context, image))
 
 
 def _orange(image, box):
@@ -255,8 +343,68 @@ def stable_value(left, right):
     return left is not None and left == right
 
 
+_SPEAKERS = frozenset(
+    (
+        "ボーカルトレーナー",
+        "ダンストレーナー",
+        "ビジュアルトレーナー",
+        "プロデューサー",
+        "あさり",
+        "咲季",
+        "手毬",
+        "ことね",
+        "麻央",
+        "莉波",
+        "リーリヤ",
+        "千奈",
+        "清夏",
+        "広",
+        "星南",
+        "美鈴",
+        "佑芽",
+        "燕",
+    )
+)
+
+
+def event_dialogue(context, image, day):
+    """Support results sometimes leave the last voiced line waiting for a tap."""
+    from .hif_idol import IDOL_FILTERS
+
+    speakers = hif._ocr(context, image, [31, 894, 312, 91], [".*"])
+    names = []
+    for row in speakers:
+        x, y, w, h = map(int, row.box)
+        name = compact_ocr(row.text)
+        if row.score < 0.90 or not (42 <= x <= 95 and 904 <= y + h // 2 <= 969 and 16 <= h <= 43 and 12 <= w <= 276):
+            continue
+        if name in _SPEAKERS or name in IDOL_FILTERS:
+            names.append((name, y + h // 2))
+    if len(names) != 1:
+        return None
+    progress = read_progress(context, image)
+    if not progress or progress.exam != 1 or progress.day not in {day - 1, day}:
+        return None
+    lines = []
+    for row in hif._ocr(context, image, [52, 950, 618, 211], [".*"]):
+        x, y, w, h = map(int, row.box)
+        text = compact_ocr(row.text)
+        if (
+            row.score >= 0.90
+            and 60 <= x <= 100
+            and 45 <= y + h // 2 - names[0][1] <= 96
+            and 16 <= h <= 46
+            and 70 <= w <= 590
+            and re.search(r"[ぁ-ゖ]", text)
+        ):
+            lines.append((x, y, w, h))
+    return (f"dialogue_{names[0][0]}", lines[0]) if len(lines) == 1 else None
+
+
 def advance(context, image, day):
     """Only progress a labelled interstitial or the verified Da course."""
+    if day == 3 and (summary := result_box(context, image)):
+        return "dance_result", summary
     if day == 3 and hif.read_hif_choice_kind(context, image) == "course":
         choice = hif.read_hif_choices(context, image)
         if choice:
@@ -286,7 +434,7 @@ def advance(context, image, day):
             labels.update(("公開レッスン", "SP公開レッスン", "公開レッスン結果"))
         if any(items.exact_box(headings, label) for label in labels):
             return "next", box
-    return None
+    return event_dialogue(context, image, day)
 
 
 class Opening:
@@ -295,8 +443,10 @@ class Opening:
         self.launched = False
         self.supplied = False
         self.entered = None
+        self.entry_stamp = None
         self.obtained = False
         self.gain_seen = False
+        self.selection = None
 
     def guard(self):
         if self.context.tasker.stopping:
@@ -479,14 +629,60 @@ class Opening:
             return "skip", tuple(skip.best_result.box)
         return advance(context, image, day)
 
+    def observe_item(self, image, day):
+        if self.gain_seen or self.obtained:
+            return False
+        # The SR panel can disappear in less time than OCR of its title
+        # and two effect lines takes. Save both frames before reading them.
+        flash = items.event_panel(image)
+        if not flash and not items.acquired(self.context, image):
+            return False
+        time.sleep(0.04 if flash else 0.12)
+        second = self.frame()
+        if day == 3:
+            if gain_overlay(self.context, second, self.entered.dance):
+                self.gain_seen = True
+                return True
+            if screen := schedule_screen(self.context, second):
+                self.gain_seen = screen.day == 3
+                return True
+        if flash and not items.acquired(self.context, image):
+            return False
+        if not items.acquired(self.context, second):
+            return True
+        if day == 3:
+            # A later story can show exactly the same item before its
+            # timetable. Both frames must still show the first Da day.
+            stamps = [read_progress(self.context, frame) for frame in (image, second)]
+            if not all(stamp and stamp.exam == 1 and stamp.day == 2 for stamp in stamps):
+                raise UndatedReceipt(f"已看到「{items.TARGET}」，未确认是第 2 日课前事件，保留本局")
+            # The day only rolls over after all follow-up events. Verify
+            # the pre-lesson HP and points even if the result was skipped.
+            if self.entry_stamp is None or any(lesson_stamp(self.context, f) != self.entry_stamp for f in (image, second)):
+                raise UndatedReceipt(f"已看到「{items.TARGET}」，体力或 P 点与进课前未能核对，保留本局")
+        self.obtained = True
+        return True
+
     def reach(self, day):
         """Handle only whitelisted scenes between positive day landmarks."""
         deadline = time.monotonic() + 130
         pending = None
         story_actions = 0
+        selected, self.selection = self.selection, None
+        preview_until = time.monotonic() + 5
         while time.monotonic() < deadline:
             image = self.frame()
-            if day == 3 and self.entered and not self.gain_seen and gain_overlay(self.context, image):
+            if selected and day == selected.day + 1 and time.monotonic() < preview_until:
+                attr = "Da" if selected.sp is True else None
+                if selected_opening(self.context, image, selected.day, selected.box, attr):
+                    time.sleep(0.15)
+                    image = self.frame()
+                    if selected_opening(self.context, image, selected.day, selected.box, attr):
+                        logger.info(f"小饮料开局 · 已复核第 {selected.day} 日选中预览，确认同一行动")
+                        self.click(selected.box)
+                        selected = pending = None
+                        continue
+            if day == 3 and self.entered and not self.gain_seen and gain_overlay(self.context, image, self.entered.dance):
                 self.gain_seen = True
                 logger.info("小饮料开局 · 已见蓝 SP 结算增量，停止接收新事件，等待日程复核")
             if screen := schedule_screen(self.context, image):
@@ -495,24 +691,16 @@ class Opening:
                         self.gain_seen = True
                     time.sleep(0.22)
                     check = schedule_screen(self.context, self.frame())
-                    if same_screen(screen, check):
+                    if same_screen(screen, check) and (day != 3 or check.dance is not None):
                         return check
                 elif screen.day not in (day - 1,):
                     raise OpeningStop("已离开预期的 HIF 开局日程")
                 pending = None
             elif day == 2 and self.receive(image):
                 pending = None
-            elif not self.gain_seen and not self.obtained and items.acquired(self.context, image):
-                # A support event can appear *after* selecting Da SP.
-                # If it ends too quickly, use the owned list instead.
-                time.sleep(0.12)
-                second = self.frame()
-                if day == 3 and (gain_overlay(self.context, second) or schedule_screen(self.context, second)):
-                    self.gain_seen = True
-                elif items.acquired(self.context, second):
-                    self.obtained = True
-                    if day == 3 and self.entered:
-                        return None
+            elif self.observe_item(image, day):
+                if day == 3 and self.entered and self.obtained:
+                    return None
                 pending = None
             elif transition := self.transition(self.context, image, day):
                 if pending and pending[0] == transition[0] and near(transition[1], pending[1]):
@@ -525,7 +713,7 @@ class Opening:
                     pending = transition
             else:
                 pending = None
-            time.sleep(0.25)
+            time.sleep(0.08 if day == 3 and not self.gain_seen else 0.25)
         raise OpeningStop(f"等待选拔第 {day} 日超时，保留当前画面")
 
     def play(self):
@@ -533,6 +721,7 @@ class Opening:
         first = self.reach(1)
         self.check_screen(first)
         self.click(first.box)
+        self.selection = first
         self.supplied = True
         logger.info("小饮料开局 · 首日已选择差し入れ")
         lesson = self.reach(2)
@@ -545,8 +734,9 @@ class Opening:
         if self.obtained or self.inventory(lesson) is items.ItemState.FOUND:
             return True
         logger.info("小饮料开局 · 已确认蓝 SP，进入课程并等待追加事件")
-        self.check_screen(lesson)
+        self.entry_stamp = lesson_stamp(self.context, self.check_screen(lesson))
         self.click(lesson.box)
+        self.selection = lesson
         self.entered = lesson
         after = self.reach(3)
         if self.obtained and not self.gain_seen:

@@ -8,8 +8,9 @@ from dataclasses import dataclass
 
 import numpy as np
 from custom.hif import _ocr
-from custom.ocr_text import compact_ocr
+from custom.ocr_text import compact_ocr, normalize_label
 from custom.owned_deck import close_box
+from custom.hif_preview import white_ratio
 from custom.frame_geometry import reference_frame
 
 TARGET = "ふわふわでもこもこ"
@@ -53,6 +54,45 @@ def item_tab(context, image):
     return exact_box(_ocr(context, image, [420, 1000, 230, 95], [".*"]), "Pアイテム")
 
 
+def event_panel(image):
+    """Cheap prompt to capture the second frame of a brief SR animation."""
+    if not reference_frame(image):
+        return False
+    b, g, r = image[842:912, 81:639].transpose(2, 0, 1)
+    return ((r >= 210) & (g >= 128) & (b < 170)).mean() >= 0.32 and white_ratio(image[906:985, 90:630]) >= 0.60
+
+
+def _event_card(context, image):
+    """SR item animation: centered title on gold, then its effect on white.
+
+    The support detail screen also includes the name and the same effect.
+    Never match it by a substring, the icon alone, or a generic drink reward.
+    """
+    if not event_panel(image):
+        return False
+    # Exclude the P-item badge to the left. During a flash, suppress
+    # the yellow gradient and re-read the exact title at the same threshold.
+    title_roi = [268, 843, 228, 55]
+    box = exact_box(_ocr(context, image, title_roi, [".*"]), TARGET, 840, 910)
+    if not box:
+        contrast = image.copy()
+        red = image[843:898, 268:496, 2].astype(np.float32)
+        contrast[843:898, 268:496] = np.clip((red - 95) * 255 / 160, 0, 255).astype(np.uint8)[:, :, None]
+        box = exact_box(_ocr(context, contrast, title_roi, [".*"]), TARGET, 840, 910)
+    if not box or abs(box[0] + box[2] // 2 - 360) > 52 or not 15 <= box[3] <= 53:
+        return False
+    # The dialogue behind the card is visible immediately below line 2.
+    # The first line includes the trigger, the second gives the quantity.
+    for region, label in (
+        ([84, 910, 304, 35], "ダンスSPレッスン終了時"),
+        ([130, 942, 435, 48], "ランダムなPドリンクを2つ獲得"),
+    ):
+        rows = _ocr(context, image, region, [".*"])
+        if len(rows) != 1 or rows[0].score < 0.90 or normalize_label(rows[0].text) != normalize_label(label):
+            return False
+    return True
+
+
 def acquired(context, image):
     """A named receipt can prove a hit before the lesson changes the HUD.
 
@@ -61,6 +101,8 @@ def acquired(context, image):
     """
     if not reference_frame(image):
         return False
+    if _event_card(context, image):
+        return True
     rows = _ocr(context, image, [15, 90, 690, 1040], [TARGET, "Pアイテムを獲得"])
     texts = [compact_ocr(row.text) for row in rows if row.score >= 0.93]
     for mark in (TARGET, f"「{TARGET}」"):
@@ -72,7 +114,7 @@ def acquired(context, image):
     titles = [r for r in rows if r.score >= 0.93 and compact_ocr(r.text) == TARGET]
     return len(titles) == 1 and any(
         row.score >= 0.93
-        and compact_ocr(row.text).rstrip("!。") in ("Pアイテムを獲得", "Pアイテムを獲得しました")
+        and compact_ocr(row.text).rstrip("!。") in ("Pアイテム獲得", "Pアイテムを獲得", "Pアイテムを獲得しました")
         and 15 <= titles[0].box[1] - row.box[1] <= 320
         for row in rows
     )

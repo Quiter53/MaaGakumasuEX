@@ -16,6 +16,7 @@ from .hif import _ocr, _next_targets, read_hif_events
 from .params import action_params
 from .hif_deck import DEFAULT_DAYS, OUTING_BUDGET
 from .hif_build import settings, current_plan
+from .hif_preview import selected_opening
 from .frame_geometry import reference_frame
 from .cultivation_hud import read_health
 
@@ -389,6 +390,7 @@ def schedule(context, image):
         if action == "exam":
             logger.info(f"HIF 选拔第 {progress.day} 日：交回考试入口")
             return False
+        decision = None
         if action in ("lesson", "class"):
             label = "レッスン" if action == "lesson" else "授業"
             first_frame = current
@@ -401,7 +403,6 @@ def schedule(context, image):
             if profile is None and any(len(rows) != 3 or {r[0] for r in rows} != set(ATTRIBUTES) for rows in (before, after)):
                 raise RouteError(f"第 {progress.day} 日未完整确认三项属性")
             handler = lesson_handler(profile, progress.day, action)
-            decision = None
             if plan:
                 from .hif_review import plan_course
 
@@ -439,6 +440,20 @@ def schedule(context, image):
         logger.info(f"HIF 选拔第 {progress.day} 日（考试 {progress.exam} 剩余 {progress.remaining} 日）：{ACTION_NAMES[action]}")
         if not _click(context, box):
             return False
+        if (progress.day, action) in ((1, "supply"), (2, "lesson")):
+            # Direct transitions need no second input. On a pending preview,
+            # confirm only the exact tile selected by this route.
+            chosen = attribute if action == "lesson" else None
+            special = decision.choice.sp if chosen and decision else None
+
+            def still_selected():
+                return selected_opening(context, _capture(context), progress.day, box, chosen, sp=special)
+
+            time.sleep(0.42)
+            if still_selected():
+                time.sleep(0.15)
+                if still_selected() and not _click(context, box):
+                    return False
         if action == "shop":
             context.run_task("ProduceShoppingEntry")
         elif action == "guidance" and profile is None:

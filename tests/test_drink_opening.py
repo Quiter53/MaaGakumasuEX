@@ -8,6 +8,7 @@ from unittest.mock import Mock, call, patch
 
 import numpy as np
 import pytest
+from custom import hif_preview as preview
 from custom.produce import drink_opening as d
 from custom.produce import opening_items as items
 from custom.produce.opening_items import ItemPage, ItemState
@@ -139,6 +140,56 @@ def test_receipt_cannot_be_a_tooltip_support_name_or_blue_drink(label, score, hi
         assert items.acquired(None, IMG) is hit
 
 
+def test_sr_acquisition_panel_requires_exact_effect_below_the_centered_title():
+    frame = IMG.copy()
+    frame[842:912, 81:639] = (78, 182, 254)
+    frame[906:985, 90:630] = 255
+    title = line(items.TARGET, x=270, y=852, w=220)
+    first = line("ダンスＳＰレッスン終了時、", x=90, y=915)
+    second = line("ランダムなPドリンクを２つ獲得", x=131, y=951)
+    for name, trigger, amount, expected in [
+        (title, [first], [second], True),
+        (title, [first], [line("ランダムなPドリンクを1つ獲得")], False),
+        (title, [first], [second, line("獲得条件")], False),
+        (title, [], [second], False),
+        (title, [line("ダンスレッスン終了時、")], [second], False),
+        (title, [first], [line(second.text, score=0.89)], False),
+        (line(items.TARGET, x=44, y=855), [first], [second], False),
+        (line("ふわふわでワクワク", x=238, y=858, w=244), [first], [second], False),
+    ]:
+
+        def read(ctx, image, region, query):
+            return {843: [name], 910: trigger, 942: amount}.get(region[1], [])
+
+        with patch.object(items, "_ocr", side_effect=read):
+            assert items.acquired(None, frame) is expected
+    original = frame.copy()
+    wrong = line("ふわぶわでもこもこ", x=268, y=845, score=0.88)
+    with patch.object(items, "_ocr", side_effect=[[wrong], [title], [first], [second]]):
+        assert items.acquired(None, frame)
+    np.testing.assert_array_equal(frame, original)
+    with patch.object(items, "_ocr", return_value=[title, first, second]):
+        assert not items.acquired(None, IMG)
+
+
+@pytest.mark.parametrize("selected", [SUPPLY, BLUE])
+@pytest.mark.parametrize("stable", [True, False])
+def test_pending_preview_confirms_once_only_in_the_prior_column(opening, selected, stable):
+    opening.selection = selected
+    following = BLUE if selected.day == 1 else CLASS
+    opening.frame = Mock(side_effect=["raised", "raised" if stable else "next", "next", "next"])
+    opening.click = Mock()
+    with (
+        patch.object(d, "selected_opening", side_effect=lambda c, im, *args: im == "raised") as confirm,
+        patch.object(d, "schedule_screen", side_effect=lambda c, im: following if im == "next" else None),
+    ):
+        assert opening.reach(following.day) is following
+    attr = "Da" if selected.sp else None
+    assert confirm.call_args_list[0] == call(opening.context, "raised", selected.day, selected.box, attr)
+    assert opening.click.call_args_list == ([call(selected.box)] if stable else [])
+    assert opening.selection is None
+
+
 @pytest.mark.parametrize(
     "icon,cost,score,want",
     [
@@ -168,6 +219,22 @@ def test_dance_only_requires_both_hud_numbers_in_order():
             assert d.dance_score(None, IMG) == 391
         for rows in ([current], [cap], [current, current, cap], [line("+60", 330, 678), cap], [current, line("9999", 335, 718)]):
             ocr.return_value = rows
+            assert d.dance_score(None, IMG) is None
+
+
+def test_weak_slash_needs_an_independent_exact_read_of_the_same_cap():
+    current = line("456", 325, 678, 94, 41)
+    cap = line("/3000", 326, 715, 78, 30, 0.92)
+    digits = line("3000", 339, 716, 63, 28)
+    with patch.object(d.hif, "_ocr") as ocr:
+        ocr.side_effect = [[current, cap], [digits]]
+        assert d.dance_score(None, IMG) == 456
+        assert ocr.call_args.args[2] == [339, 712, 85, 35]
+        for retry in ([], [digits, digits], [line("2000")], [line("3000", score=0.95)], [line("/3000")]):
+            ocr.side_effect = [[current, cap], retry]
+            assert d.dance_score(None, IMG) is None
+        for rows in ([current, cap, cap], [current], [cap], [current, line("/3000", 326, 715, score=0.4)]):
+            ocr.side_effect = [rows]
             assert d.dance_score(None, IMG) is None
 
 
@@ -215,12 +282,13 @@ def test_flow_always_supplies_then_waits_for_sp_entry_events(opening, first, aft
 
 
 @pytest.mark.parametrize("partner", [215, 505])
-def test_gain_overlay_needs_aligned_star_dance_and_second_stat(partner):
+def test_star_dance_and_second_stat_are_a_preview_never_a_gain(partner):
     star, dance, second = [line(value, x=center - 43, y=526) for value, center in (("＋30", 70), ("+60", 360), ("+20", partner))]
 
     def hit(*rows):
-        with patch.object(d.hif, "_ocr", return_value=list(rows)):
-            return d.gain_overlay(None, IMG)
+        with patch.object(preview, "_ocr", return_value=list(rows)), patch.object(d.hif, "_ocr", return_value=list(rows)):
+            assert not d.gain_overlay(None, IMG)
+            return preview._projected_gain(None, IMG, "Da")
 
     assert hit(star, dance, second)
     assert not hit(dance)
@@ -231,9 +299,120 @@ def test_gain_overlay_needs_aligned_star_dance_and_second_stat(partner):
     assert not hit(star, second, line("60", x=317, y=526))
 
 
+@pytest.mark.parametrize(
+    "values, normal, special",
+    [
+        ((20, 50, 10), True, False),
+        ((30, 60, 20), False, True),
+        ((30, 60, 10), False, False),
+        ((30, 20, 60), False, False),
+        ((30, 160, 20), False, False),
+    ],
+)
+def test_regular_route_can_confirm_an_intended_normal_projection_but_reroll_cannot(values, normal, special):
+    rows = [line(f"+{n}", x=x - 43, y=526) for n, x in zip(values, [70, 360, 505])]
+    with patch.object(preview, "_ocr", return_value=rows):
+        assert preview._projected_gain(None, IMG, "Da", False) is normal
+        assert preview._projected_gain(None, IMG, "Da") is special
+        assert preview._projected_gain(None, IMG, "Da", None) is (normal or special)
+
+
+def test_only_a_complete_result_can_advance_but_primary_alone_blocks_late_success():
+    frame = IMG.copy()
+    frame[968:1110, 90:630] = 255
+    da = line("Da.が90上昇した！", x=254, y=995, w=224)
+    vi = line("Vi.が27上昇した！", x=254, y=1040, w=224)
+    with patch.object(d, "_dance_header", return_value=True), patch.object(d.hif, "_ocr", return_value=[da, vi]) as ocr:
+        assert d.gain_overlay(None, frame)
+        assert d.advance(None, frame, 3) == ("dance_result", tuple(da.box))
+        for rows in ([da], [da, da], [da, line("Vo.が15上昇した!", x=254, y=1030, w=224)], [vi, da, vi]):
+            ocr.return_value = rows
+            assert d.gain_overlay(None, frame)
+            assert d.result_box(None, frame) is None
+        for rows in ([vi], [line("Da.が20上昇した！", x=254, y=995, w=224), vi], [line("Da.が90上昇した！", score=0.6)]):
+            ocr.return_value = rows
+            assert not d.gain_overlay(None, frame)
+    with patch.object(d.hif, "_ocr", return_value=[da, vi]):
+        assert not d.gain_overlay(None, frame)
+
+
+def test_full_width_gauge_closes_receipts_before_the_bonus_but_cannot_authorize_a_click():
+    score = line("457", x=327, y=798, w=101, h=53)
+    growth = line("50.3%", x=329, y=873, w=79, h=41, score=0.92)
+    with patch.object(d.hif, "_ocr", return_value=[score, growth]) as ocr:
+        assert not d.gain_overlay(None, IMG, 397)
+        with patch.object(d, "_dance_header", return_value=True):
+            assert d.gain_overlay(None, IMG, 397)
+            assert not d.gain_overlay(None, IMG, 398)
+            assert not d.gain_overlay(None, IMG)
+            assert not d.result_box(None, IMG)
+            for rows in ([score], [growth], [score, score, growth], [score, line("50.3%", y=778)]):
+                ocr.return_value = rows
+                assert not d.gain_overlay(None, IMG, 397)
+
+
+def test_result_ocr_can_exclude_a_misread_icon_but_cannot_join_inconsistent_lines():
+    frame = IMG.copy()
+    frame[968:1110, 90:630] = 255
+    shoe = line("自Da.が92上昇した!", x=220, y=1029, w=274)
+    da = line("Da.が92上昇した!", x=244, y=1029, w=259)
+    vi = line("Vi.が32上昇した!", x=228, y=1074, w=271)
+    with patch.object(d, "_dance_header", return_value=True), patch.object(d.hif, "_ocr") as ocr:
+        ocr.side_effect = [[shoe, vi], [da, vi]]
+        assert d.result_box(None, frame) == tuple(da.box)
+        ocr.side_effect = [[da], [vi]]
+        assert d.result_box(None, frame) is None
+        ocr.side_effect = [[da], [line("Da.が62上昇した!", x=248, y=1029, w=255), vi]]
+        assert d.result_box(None, frame) is None
+
+
+@pytest.mark.parametrize("day", [1, 2])
+def test_selected_opening_rechecks_day_and_column(day):
+    frame = IMG.copy()
+    frame[800:880, 158:544] = 255
+    frame[940:1030, 302:418] = (44, 141, 255) if day == 1 else (255, 163, 64)
+    chosen, attr = (SUPPLY, None) if day == 1 else (BLUE, "Da")
+    with patch.object(preview, "_ocr", return_value=[line(f"{7 - day}日")]) as ocr, patch.object(preview, "_projected_gain", return_value=True):
+        assert preview.selected_opening(None, frame, day, chosen.box, attr)
+        assert not preview.selected_opening(None, frame, day, (121, 953, 150, 160), attr)
+        assert not preview.selected_opening(None, frame, day, chosen.box, "Vi")
+        ocr.return_value = [line("4日")]
+        assert not preview.selected_opening(None, frame, day, chosen.box, attr)
+        ocr.return_value = [line(f"{7 - day}日")]
+        frame[800:880] = 0
+        assert not preview.selected_opening(None, frame, day, chosen.box, attr)
+
+
+@pytest.mark.parametrize("name", ["佑芽", "花海佑芽", "広", "ビジュアルトレーナー"])
+def test_event_needs_one_exact_speaker_a_line_and_the_current_exam(name):
+    speaker = line(name, 65, 937, 96, 27)
+    text = line("よろしくお願いします！", 74, 1014, 341, 29)
+    with patch.object(d, "read_progress", return_value=NS(exam=1, day=2)) as progress, patch.object(d.hif, "_ocr") as ocr:
+        ocr.side_effect = [[speaker], [text]]
+        assert d.event_dialogue(None, IMG, 3) == (f"dialogue_{name}", tuple(text.box))
+        for speakers, body in (
+            ([], [text]),
+            ([speaker, speaker], [text]),
+            ([line("村手毬", 65, 937)], [text]),
+            ([line("佑芽", 65, 937, score=0.72)], [text]),
+            ([line("佑芽", 225, 937)], [text]),
+            ([speaker], [text, text]),
+            ([speaker], [line("リタイア", 74, 1014)]),
+            ([speaker], [line("確認する", 210, 1014)]),
+            ([speaker], [line("確認する", 74, 1080)]),
+        ):
+            ocr.side_effect = [speakers, body]
+            assert d.event_dialogue(None, IMG, 3) is None
+        for current in (None, NS(exam=1, day=1), NS(exam=2, day=2)):
+            ocr.side_effect = [[speaker], [text]]
+            progress.return_value = current
+            assert d.event_dialogue(None, IMG, 3) is None
+
+
 @pytest.mark.parametrize("when", ["before", "during", "after"])
 def test_late_receipt_does_not_authorize_success_or_quit(opening, when):
     opening.entered = BLUE
+    opening.entry_stamp = (36, 36, 340)
     frames = (
         ("receipt", "receipt", "gain", "class", "class")
         if when == "before"
@@ -242,13 +421,79 @@ def test_late_receipt_does_not_authorize_success_or_quit(opening, when):
     opening.frame = Mock(side_effect=frames)
     opening.transition = Mock(return_value=None)
     with (
-        patch.object(d, "gain_overlay", side_effect=lambda c, im: im == "gain"),
+        patch.object(d, "gain_overlay", side_effect=lambda c, im, before: im == "gain"),
+        patch.object(d, "lesson_stamp", return_value=opening.entry_stamp),
+        patch.object(d, "read_progress", return_value=NS(day=2, exam=1)),
         patch.object(d, "schedule_screen", side_effect=lambda c, im: CLASS if im == "class" else None),
         patch.object(items, "acquired", side_effect=lambda c, im: im == "receipt"),
     ):
         assert opening.reach(3) == (None if when == "before" else CLASS)
     assert opening.obtained is (when == "before")
     assert opening.gain_seen is (when != "before")
+    opening.context.tasker.controller.post_click.assert_not_called()
+
+
+def test_unreadable_dance_on_day_three_needs_another_stable_pair(opening):
+    opening.entered = BLUE
+    unknown = replace(CLASS, dance=None)
+    with (
+        patch.object(d, "gain_overlay", return_value=False),
+        patch.object(d, "schedule_screen", side_effect=[unknown, unknown, CLASS, CLASS]) as screen,
+        patch.object(items, "acquired") as receipt,
+    ):
+        assert opening.reach(3) == CLASS
+    assert screen.call_count == 4
+    receipt.assert_not_called()
+    opening.context.tasker.controller.post_click.assert_not_called()
+
+
+def test_flash_captures_both_frames_before_ocr_without_assuming_success(opening):
+    opening.entered = BLUE
+    opening.entry_stamp = (36, 36, 340)
+    seen = []
+    opening.frame = Mock(side_effect=lambda: seen.append("capture") or IMG)
+    with (
+        patch.object(items, "event_panel", return_value=True),
+        patch.object(d, "lesson_stamp", return_value=opening.entry_stamp),
+        patch.object(items, "acquired", side_effect=lambda *args: seen.append("ocr") or True),
+        patch.object(d, "gain_overlay", return_value=False),
+        patch.object(d, "schedule_screen", return_value=None),
+        patch.object(d, "read_progress", return_value=NS(exam=1, day=2)),
+    ):
+        assert opening.reach(3) is None and opening.obtained
+    assert seen == ["capture", "capture", "ocr", "ocr"]
+    opening.context.tasker.controller.post_click.assert_not_called()
+
+
+@pytest.mark.parametrize("other", [None, (28, 36, 340), (36, 36, 370), (36, 39, 340)])
+def test_post_lesson_day_two_event_cannot_backdate_a_hit(opening, other):
+    opening.entered = BLUE
+    opening.entry_stamp = (36, 36, 340)
+    with (
+        patch.object(d, "gain_overlay", return_value=False),
+        patch.object(d, "schedule_screen", return_value=None),
+        patch.object(d, "read_progress", return_value=NS(day=2, exam=1)),
+        patch.object(d, "lesson_stamp", side_effect=[opening.entry_stamp, other]),
+        patch.object(items, "acquired", return_value=True),
+        pytest.raises(d.UndatedReceipt, match="体力或 P 点"),
+    ):
+        opening.reach(3)
+    assert not opening.obtained
+    opening.context.tasker.controller.post_click.assert_not_called()
+
+
+@pytest.mark.parametrize("other", [None, NS(exam=1, day=3), NS(exam=1, day=4), NS(exam=2, day=2)])
+def test_skipped_result_cannot_backdate_a_new_event(opening, other):
+    opening.entered = BLUE
+    with (
+        patch.object(d, "gain_overlay", return_value=False),
+        patch.object(d, "schedule_screen", return_value=None),
+        patch.object(d, "read_progress", side_effect=[NS(day=2, exam=1), other]),
+        patch.object(items, "acquired", return_value=True),
+        pytest.raises(d.OpeningStop, match="保留本局"),
+    ):
+        opening.reach(3)
+    assert not opening.obtained
     opening.context.tasker.controller.post_click.assert_not_called()
 
 
