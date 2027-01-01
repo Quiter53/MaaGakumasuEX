@@ -163,8 +163,17 @@ class ProduceChooseOptionsAuto(CustomAction):
 
         params = action_params(argv.custom_action_param)
         fallback = params.get("consecutive_failure_fallback") is True
-        if (fallback or preview_visible(image)) and outing_header(context, image):
-            choose_outing(context, image, recovery=fallback)
+        if fallback:
+            from custom.outing_layout import recover_buttons
+
+            # Recheck the controls before OCR. Regular attribute fallbacks
+            # retain their own gate and never depend on outing recognition.
+            if recover_buttons(image) is not None:
+                if outing_header(context, image):
+                    choose_outing(context, image, recovery=True)
+                return True
+        if preview_visible(image) and outing_header(context, image):
+            choose_outing(context, image)
             return True
         if fallback:
             from custom.reco.options_fallback import read_fallback_options
