@@ -4,7 +4,6 @@ from unittest.mock import Mock
 
 import numpy as np
 import pytest
-
 from custom import outing
 from custom.produce.options import ProduceChooseOptionsAuto
 
@@ -48,7 +47,7 @@ def test_keep_each_neutral_match():
 
 
 def test_resume_preview_requires_neutral_rows_not_just_orange(monkeypatch):
-    from custom.reco.options_fallback import ProduceWorkOptionsStrict, STRICT_MEMO
+    from custom.reco.options_fallback import STRICT_MEMO, ProduceWorkOptionsStrict
 
     frame = np.zeros((1280, 720, 3), np.uint8)
     frame[763:843, 53:667] = (67, 147, 255)
@@ -217,3 +216,51 @@ def test_two_row_event_requires_both_labels_and_both_buttons(case, monkeypatch):
     ctx.run_recognition.return_value = NS(all_results=[NS(box=box, score=.929) for box in boxes])
     rows = hif.read_outing_choices(ctx, frame)
     assert len(rows) == (2 if case in ("complete", "resumed") else 0)
+
+
+@pytest.mark.parametrize("case", [
+    "long_title", "covered_margin", "badge_only", "narrow_strip", "dark_gap", "two_selected", "missing_label", "no_neutral",
+])
+def test_resume_badged_outing_with_a_long_highlighted_title(case, monkeypatch):
+    from custom import hif
+
+    frame = np.zeros((1280, 720, 3), np.uint8)
+    frame[661:741, 53:667] = 215
+    frame[763:843, 53:667] = 222
+    orange = (71, 156, 255)
+    if case == "badge_only":
+        frame[865:899, 530:668] = orange
+    elif case == "narrow_strip":
+        frame[865:937, 520:570] = orange
+    else:
+        frame[865:937, 52:668] = orange
+        # White strokes split the middle of a continuous orange button.
+        for y in (891, 897, 910):
+            frame[y:y + 3, 90:406] = 255
+    if case == "covered_margin":
+        frame[865:888, 495:668] = 90
+    if case == "dark_gap":
+        frame[898:903, 90:406] = 60
+    if case == "two_selected":
+        frame[665:737, 52:668] = orange
+    labels = [NS(text=name, score=.999, box=[94, y - 16, 240, 32])
+              for name, y in zip(("猫っぽい喋り方を", "可愛いポーズを", "遊園地に行きましょう"), (696, 798, 900))]
+    if case == "missing_label":
+        labels.pop(0)
+    ctx = Mock()
+    # The trouble badge occludes the top template. Only the second row clears .84.
+    ctx.run_recognition.return_value = NS(all_results=[
+        NS(box=BOXES[0], score=.794), NS(box=BOXES[1], score=.83 if case == "no_neutral" else .857),
+    ])
+    monkeypatch.setattr(hif, "outing_header", lambda *_: [67, 47, 86, 29])
+    monkeypatch.setattr(hif, "_ocr", lambda *_: labels)
+    monkeypatch.setattr(outing, "_texts", lambda *_: labels)
+    monkeypatch.setattr("custom.reco.options_fallback.read_fallback_options", lambda *_: [])
+    if case in ("badge_only", "narrow_strip", "dark_gap", "missing_label", "no_neutral"):
+        assert hif.read_outing_choices(ctx, frame) == []
+    box = outing.selected_outing_box(ctx, frame)
+    if case in ("long_title", "covered_margin"):
+        assert box and box[1] + box[3] // 2 == 900
+    else:
+        assert box is None
+    ctx.tasker.controller.post_click.assert_not_called()

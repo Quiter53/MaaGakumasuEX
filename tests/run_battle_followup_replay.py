@@ -1,10 +1,10 @@
 """Real Maa replay of delayed enhancement animation through the battle loop."""
+import sys
+import json
 import argparse
 import dataclasses
-import json
-from pathlib import Path
-import sys
 from types import SimpleNamespace as NS
+from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
@@ -12,8 +12,8 @@ from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
-from auto_gakumas_frames import MaaOCR
 from maa import pipeline
+from auto_gakumas_frames import MaaOCR
 
 
 def main():
@@ -114,6 +114,13 @@ def main():
             assert action._wait_until_playable(ctx, require_hand_stable=True)
         assert ctx.captures == 2
         report['selection_captures'] = ctx.captures
+        assert len(badges) == 1
+        ctx = Context()
+        ctx.frames = iter([frame, animation])
+        with patch('custom.produce.battle.time.sleep'):
+            assert action._confirm_card_submission(ctx, frame, badges[0])
+        assert ctx.captures == 2
+        report['submission_captures'] = ctx.captures
     args.output.write_text(json.dumps(report), encoding='utf-8')
     print('Delayed follow-up animation rejected by actual battle loop; stable hand accepted; inputs=0')
 

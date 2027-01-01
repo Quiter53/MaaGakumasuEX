@@ -14,7 +14,7 @@ from custom.card_visual import classify_rarity, rarity_priority, match_card_cata
 from custom.battle_combo import NATIONAL, NationalCombo
 from custom.battle_state import BattleStateReader
 from custom.battle_drinks import BattleDrinkSession
-from custom.frame_geometry import same_card_slot, trim_overwide_hand_box
+from custom.frame_geometry import same_card_slot, reference_frame, trim_overwide_hand_box
 from custom.battle_followup import FollowUpSession
 from maa.agent.agent_server import AgentServer
 
@@ -866,8 +866,8 @@ class ProduceCardsAuto(CustomAction):
     def _confirm_card_submission(self, context, selected_frame, selected_box):
         """Retry only while the same selected card and tooltip remain visible.
 
-        Disappearance means the click advanced (possibly into an animation),
-        not that a new hand may be clicked. The caller waits for that hand.
+        A missed detection with the tooltip and badge still visible is
+        inconclusive. Only a fresh pair of observations can justify a retry.
         """
         from custom.battle_drinks import CardNameReader
 
@@ -879,11 +879,19 @@ class ProduceCardsAuto(CustomAction):
                 return False
             time.sleep(self.CONFIRM_POLL_DELAY)
             frame = context.tasker.controller.post_screencap().wait().get()
+            if not reference_frame(frame):
+                previous = previous_frame = None
+                continue
             if shared._detect_disconnect_screen(context, frame):
                 self._disconnect_detected = True
                 return False
             box = reader.locate_raised(context, frame, selected_box)
             if box is None:
+                # A raised trouble card can vanish from the detector while
+                # OCR merges SELECT with its neighbour. Neither proves play.
+                if reader._selected_badge(frame, selected_box) and reader._panel_title_roi(frame) is not None:
+                    previous = previous_frame = None
+                    continue
                 return True
             same_title = reader.same_title_panel(selected_frame, frame)
             if (

@@ -793,14 +793,18 @@ def read_outing_choices(context, image):
     detail = context.run_recognition("ProduceWorkOptionsTemplate", image, pipeline_override={
         "ProduceWorkOptionsTemplate": {"template": "produce/choose_null.png", "threshold": .84}})
     anchors = [list(row.box) for row in getattr(detail, "all_results", []) if row.score >= .84]
-    # Selection replaces a neutral row with an orange fill and dims the other
-    # rows. Its full-width fill is independent of the overlapping corner badge.
-    pixels = image[640:960, 220:540, :3].astype(np.int16)
-    b, g, r = pixels[:, :, 0], pixels[:, :, 1], pixels[:, :, 2]
-    active = ((r >= 240) & (g >= 120) & (g <= 190) & (b <= 110)).mean(axis=1) > .7
+    # A long white title can split a solid orange button into short runs.
+    # Count caption strokes only on lines with orange between text and arrows.
+    # The full button body must still pass the original fill and height checks.
+    b, g, r = image[640:960, 220:570, :3].transpose(2, 0, 1)
+    orange = (r >= 240) & (g >= 120) & (g <= 190) & (b <= 110)
+    body = orange[:, :320]
+    margin = orange[:, -50:].mean(axis=1) > .7
+    white = (r >= 240) & (g >= 220) & (b >= 220)
+    active = (body | (white[:, :320] & margin[:, None])).mean(axis=1) > .7
     edges = np.diff(np.r_[False, active, False].astype(np.int8))
     for top, bottom in zip(np.flatnonzero(edges == 1), np.flatnonzero(edges == -1)):
-        if 55 <= bottom - top <= 100:
+        if 55 <= bottom - top <= 100 and body[top:bottom].mean() > .7:
             anchors.append([52, 640 + int(top), 616, int(bottom - top)])
     if len(anchors) < 2:
         return []
