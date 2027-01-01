@@ -365,7 +365,7 @@ class ProduceCardsAuto(CustomAction):
                         for result in results
                     ]
                     shared._save_card_diagnostic(image, "no-playable", diagnostic)
-                    logger.warning("连续三帧确认无可用牌，执行跳过回合")
+                    logger.info("连续三帧确认无可用牌，执行跳过回合")
                     self._skip_held_round(context)
                     unusable_confirmations = 0
                 else:
@@ -380,7 +380,7 @@ class ProduceCardsAuto(CustomAction):
                     no_cards_confirmations += 1
                     unusable_confirmations = 0
                     if no_cards_confirmations < 3:
-                        logger.warning(f"未检测到手牌，正在跨帧复核 ({no_cards_confirmations}/3)")
+                        logger.debug(f"未检测到手牌，正在跨帧复核 ({no_cards_confirmations}/3)")
                         time.sleep(self.FRAME_RECHECK_DELAY)
                         continue
                     shared._save_card_diagnostic(image, "no-cards", [])
@@ -669,7 +669,7 @@ class ProduceCardsAuto(CustomAction):
                     allowed.append(candidate)
             candidates = allowed
             if session.pending_card and self._held_until_late(session.pending_card, remaining):
-                logger.info(f"喝药后「{session.pending_card}」已不满足出牌条件，按当前规则重选，剩余回合={remaining}")
+                logger.info(f"喝药后「{session.pending_card}」已不满足出牌条件，按当前规则重选，剩余 {remaining} 回合")
                 session.pending_card = None
             if not candidates:
                 if session.pending_card and not self._auto_policy:
@@ -1069,7 +1069,7 @@ class ProduceCardsAuto(CustomAction):
                         logger.debug(f"受限牌名称待核实：{suspected['name']} OCR={suspected['score']:.4f}")
                         return self._defer_held_card(context, suspected["name"], suspected["box"], remaining, unconfirmed=True)
                     if needs_guard_name:
-                        logger.warning("卡名复核仍不确定，降级原出牌策略继续运行，本次不触发指定卡牌前饮料")
+                        logger.debug("卡名复核仍不确定，降级原出牌策略继续运行，本次不触发指定卡牌前饮料")
                     shared._save_card_diagnostic(
                         selected_frame, "battle-name-unconfirmed", [dict(box=box, reason="before-card drink requires identity")]
                     )

@@ -284,7 +284,7 @@ class ProduceShoppingAuto(CustomAction):
                 )
                 item_type = f"最低价目标饮料 {selected['name']}"
                 blocked_key = "drinks"
-                logger.info(f"咨询最低价目标饮料: name={selected['name']} price={selected['price']} box={selected['box']}")
+                logger.debug(f"咨询最低价目标饮料: name={selected['name']} price={selected['price']} box={selected['box']}")
                 if full:
                     if not self._make_drink_space(context, selected["id"], non_target_only=True):
                         return True if self._disconnect_detected or context.tasker.stopping else self._finish_optional_shop(context)
@@ -342,7 +342,8 @@ class ProduceShoppingAuto(CustomAction):
             if status == "uncertain":
                 # Do not click a different product through an unknown modal.
                 return self._finish_optional_shop(context)
-            logger.warning(f"该商品当前无法购买，已跳过且不重复扫描: type={item_type}, box={selected['box']}")
+            logger.debug(f"该商品当前无法购买，已跳过且不重复扫描: type={item_type}, box={selected['box']}")
+            logger.info(f"咨询未能购买「{item_type}」，跳过该商品")
 
         if attempts >= self.MAX_PURCHASE_ATTEMPTS:
             logger.warning("咨询购买达到安全上限，停止购买并退出，避免循环卡住")
@@ -568,7 +569,7 @@ class ProduceShoppingAuto(CustomAction):
             logger.info("咨询未检测到蓝色删除入口，不点击商品区兜底")
             return "unavailable"
         else:
-            logger.info(f"咨询识别到蓝色删除入口: point={entry_point}")
+            logger.debug(f"咨询识别到蓝色删除入口: point={entry_point}")
         self._delete_cancel_state(context, pending=False)  # A new deletion visit.
         context.tasker.controller.post_click(*entry_point).wait()
 
@@ -787,7 +788,7 @@ class ProduceShoppingAuto(CustomAction):
 
         if context.tasker.stopping:
             return "uncertain"
-        logger.info(f"咨询删除二次确认: {selected['name']} 积分={invoice['before']}→{invoice['after']}")
+        logger.debug(f"咨询删除二次确认: {selected['name']} 积分={invoice['before']}→{invoice['after']}")
         context.tasker.controller.post_click(*invoice["confirm"]).wait()
         confirmations = 0
         for _ in range(10):
@@ -1242,7 +1243,7 @@ class ProduceShoppingAuto(CustomAction):
             count, drink_id = identities[0]
             price = self._recognize_price(context, image, box)
             found.append({"box": list(box), "price": price, "id": drink_id, "name": TARGET_DRINK_NAMES[drink_id], "identity_score": count})
-        logger.info("咨询饮料一次扫描: " + ", ".join(f"{item['name']} x={item['box'][0]} price={item['price']}" for item in found))
+        logger.debug("咨询饮料一次扫描: " + ", ".join(f"{item['name']} x={item['box'][0]} price={item['price']}" for item in found))
         return found
 
     def _read_owned_drinks(self, context):
@@ -1473,10 +1474,11 @@ class ProduceShoppingAuto(CustomAction):
                 if stable >= 2:
                     item.update(current)
                     item["priority"] = rarity_priority(item["rarity"], item.get("extra_action", "unknown"))
-                    logger.info(f"商店卡图兜底确认：{item['name']} box={item['box']}")
+                    logger.debug(f"商店卡图兜底确认：{item['name']} box={item['box']}")
                     break
             if stable < 2:
-                logger.warning(f"商店卡图与详情均未确认，跳过此牌：box={item['box']}")
+                logger.debug(f"商店卡图与详情均未确认，跳过此牌：box={item['box']}")
+                logger.warning("商店卡图与详情均未确认，跳过此牌")
         return cards
 
     def _purchase(
@@ -1514,7 +1516,8 @@ class ProduceShoppingAuto(CustomAction):
             from custom.shop import selected_drink_matches
 
             if not selected_drink_matches(context, image, drink_id):
-                logger.warning(f"咨询目标饮料标题未确认，取消购买: id={drink_id} box={box}")
+                logger.debug(f"咨询目标饮料标题未确认，取消购买: id={drink_id} box={box}")
+                logger.warning("咨询目标饮料名称未确认，取消购买")
                 return "unavailable"
             full = context.run_recognition("ProduceShoppingDrinkFull", image)
             if full and full.hit:
@@ -1526,7 +1529,8 @@ class ProduceShoppingAuto(CustomAction):
 
         buy = context.run_recognition("ProduceShoppingBuy", image)
         if not (buy and buy.hit and buy.best_result):
-            logger.info(f"咨询购买失败: 未出现购买按钮, type={item_type}, box={box}")
+            logger.debug(f"咨询购买失败: 未出现购买按钮, type={item_type}, box={box}")
+            logger.warning(f"咨询未找到「{item_type}」的购买按钮")
             return "unavailable"
         buy_box = buy.best_result.box
         context.tasker.controller.post_click(buy_box[0] + buy_box[2] // 2, buy_box[1] + buy_box[3] // 2).wait()
@@ -1596,15 +1600,18 @@ class ProduceShoppingAuto(CustomAction):
                     context.tasker.controller.post_click(22, 22).wait()
                 time.sleep(0.35)
             if expected_price is not None and confirmed < 2:
-                logger.warning(f"咨询未确认扣款，停止重购: before={before_points} after={after_points} price={expected_price}")
+                logger.debug(f"咨询未确认扣款，停止重购: before={before_points} after={after_points} price={expected_price}")
+                logger.warning(f"咨询未确认「{item_type}」的扣款，停止重复购买")
                 return "uncertain"
             # Only after a verified debit, close the acquisition description.
             context.tasker.controller.post_click(360, 360).wait()
             time.sleep(0.7)
-            logger.success(f"咨询购买完成: type={item_type}, item_box={box}")
+            logger.debug(f"咨询购买完成: type={item_type}, item_box={box}")
+            logger.info(f"咨询购买完成，已兑换「{item_type}」")
             return "bought"
 
-        logger.warning(f"咨询购买结果未知: 未识别到兑换确认或余额不足, type={item_type}, box={box}")
+        logger.debug(f"咨询购买结果未知: 未识别到兑换确认或余额不足, type={item_type}, box={box}")
+        logger.warning(f"未确认「{item_type}」的兑换结果，停止购买")
         return "uncertain"
 
 
@@ -1759,7 +1766,8 @@ class ProduceHIFIntervalShoppingAuto(ProduceShoppingAuto):
         points = self._recognize_points(context, image)
         button = read_interval_heal_button(context, image)
         if points is None or points < 10 or not button:
-            logger.info(f"HIF轮间{stage}回血入口或余额不足，跳过回血: 积分={points}")
+            logger.debug(f"HIF轮间{stage}回血入口或余额不足，跳过回血: 积分={points}")
+            logger.info(f"HIF 轮间{stage}未找到可用的回血入口或余额不足，跳过回血")
             return image
         self._click_product(context, button)
         target = min(threshold, maximum)
@@ -1869,7 +1877,8 @@ class ProduceHIFIntervalShoppingAuto(ProduceShoppingAuto):
             if direction:
                 control = quote[direction]
                 if not control or pending == (direction, signature):
-                    logger.warning(f"HIF轮间回血调节未就绪: 方向={direction} 预览={quote['projected']} 控件={control}")
+                    logger.debug(f"HIF轮间回血调节未就绪: 方向={direction} 预览={quote['projected']} 控件={control}")
+                    logger.warning("HIF 轮间回血调节未就绪，取消本次回血")
                     break
                 self._click_product(context, control)
                 previous_projected = quote["projected"]
@@ -2025,7 +2034,7 @@ class ProduceHIFIntervalShoppingAuto(ProduceShoppingAuto):
                     logger.warning("HIF轮间购买达到安全上限")
                     break
                 selected = min(available, key=lambda item: (item["price"], item["box"][0]))
-                logger.info(f"HIF轮间最低价目标: {selected['name']} price={selected['price']}")
+                logger.debug(f"HIF轮间最低价目标: {selected['name']} price={selected['price']}")
                 if full:
                     if not self._make_drink_space(context, selected["id"], non_target_only=True):
                         return True if self._disconnect_detected or context.tasker.stopping else self._finish_optional_shop(context)
@@ -2073,11 +2082,13 @@ class ProduceHIFIntervalShoppingAuto(ProduceShoppingAuto):
                 logger.info("HIF轮间商店: 满栏均为目标饮料，保留现状并退出")
                 break
             if drinks:
-                logger.info(f"HIF轮间目标价格已确认但积分不足: 余额={points} 价格={[item['price'] for item in drinks]}，停止刷新和购买")
+                logger.debug(f"HIF轮间目标价格已确认但积分不足: 余额={points} 价格={[item['price'] for item in drinks]}，停止刷新和购买")
+                logger.info("HIF 轮间积分不足，停止刷新和购买")
                 break
             refresh = read_refresh(context, image, verified_shop_image=verified_shop_image)
             if not refresh or not refresh_is_affordable(points, refresh["cost"]):
-                logger.info(f"HIF轮间无法继续刷新并保留购买预算: 积分={points} 刷新={refresh}")
+                logger.debug(f"HIF轮间无法继续刷新并保留购买预算: 积分={points} 刷新={refresh}")
+                logger.info("HIF 轮间保留购买预算，停止刷新")
                 break
             if refreshes >= self.MAX_REFRESH_ATTEMPTS:
                 logger.warning("HIF轮间刷新达到安全上限，停止")
@@ -2242,7 +2253,7 @@ class ProduceHIFEnterShopAuto(ProduceHIFAttributeBase):
                 self._click_box(context, box, double=False)
                 clicks += 1
                 before, previous = image.copy(), None
-                logger.info(f"HIF咨询入口：点击日程图块 box={box}，等待进入商店")
+                logger.debug(f"HIF咨询入口：点击日程图块 box={box}，等待进入商店")
             time.sleep(0.65)
         if context.tasker.stopping:
             return True

@@ -127,7 +127,7 @@ class WorkChooseAuto(CustomRecognition):
             work_reco_detail_ocr = recognize_work(new_affinity_image, max_affinity["box"])
             if work_reco_detail_ocr and work_reco_detail_ocr.hit:
                 if len(sorted_list) < 2:
-                    logger.warning("仅识别到正在工作的偶像，等待重新识别")
+                    logger.info("仅识别到正在工作的偶像，等待重新识别")
                     return None
                 second_affinity = sorted_list[-2]
                 # 最高好感已工作

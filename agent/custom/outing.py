@@ -204,13 +204,13 @@ def choose_outing(context, image, *, prefer_sleep=False, prefer_free=False, reco
             if current:
                 return current
             recovery = True
-            report("外出", "未完成", "按钮或标题缺失，切换到轮廓保底")
+            report("外出", "转入保底", "按钮或标题未读全，按轮廓复核")
         return recovered_page(context, frame)
 
     if tasker.stopping:
         return
     if recovery:
-        report("外出", "未完成", "常规入口未命中，改用轮廓保底")
+        report("外出", "转入保底", "按轮廓识别选项")
     page = read(image)
     if not page:
         report("外出", "未确认", "未得到完整按钮，未点击", recovery=recovery)
@@ -345,7 +345,7 @@ def choose_outing(context, image, *, prefer_sleep=False, prefer_free=False, reco
     logger.info(f"外出选择{title(index)}{best.summary()}（{reason}），待确认")
     _attempt(context, labels, submitted=True)
     click(index)
-    if left_page(context, image, lambda frame: _still_choosing(context, frame)):
+    if left_page(context, image, lambda frame: _still_choosing(context, frame), 12):
         _attempt(context, labels, reset=True)
         report("外出", "成功", f"{title(index)}已确认离开选项页", recovery=recovery)
     else:

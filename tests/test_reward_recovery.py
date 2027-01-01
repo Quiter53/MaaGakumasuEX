@@ -156,6 +156,7 @@ class RewardRecoveryTest(unittest.TestCase):
         action = ProduceChooseRewardAuto()
         lists = {"blacklist": {"enabled": True, "cards": ["blocked", "second", "third", "event"]},
                  "whitelist": {"enabled": True, "cards": ["blocked"]}}
+        log = patch("custom.produce.rewards.logger").start()
         scene.on_click = lambda point: setattr(scene, "removed", point == action.REFRESH_BUTTON)
         with patch("custom.produce.shared._load_card_lists", return_value=lists), patch.object(
             ProduceChooseRewardAuto, "_stable_action_counts", side_effect=lambda c, i: {"remove": 0, "refresh": int(not c.removed)}
@@ -163,6 +164,104 @@ class RewardRecoveryTest(unittest.TestCase):
             self.assertTrue(action.run(scene, None))
         self.assertEqual([action.REFRESH_BUTTON], scene.clicks)
         self.assertEqual("allowed", select.call_args.args[1]["name"])
+        log.info.assert_any_call("奖励牌全在黑名单，已刷新，剩余 0 次")
+        log.warning.assert_not_called()
+
+    def blocked_scene(self, *, skip=False, accept=True):
+        from custom.produce import blocked_reward
+
+        action, scene = ProduceChooseRewardAuto(), Scene()
+        log = Mock()
+        patch("custom.produce.rewards.logger", log).start()
+        patch.object(blocked_reward, "logger", log).start()
+        lists = {"blacklist": {"enabled": True, "cards": ["blocked", "second", "third", "event"]},
+                 "whitelist": {"enabled": False, "cards": []}}
+        patch("custom.produce.shared._load_card_lists", return_value=lists).start()
+        patch.object(action, "_stable_action_counts", return_value={"remove": None, "refresh": None}).start()
+        label = SimpleNamespace(text="スキップ", score=.99, box=[100, 1060, 100, 40])
+        patch.object(blocked_reward, "ocr", return_value=[label] if skip else []).start()
+        old_frame, detect = scene.frame, scene.run_recognition
+
+        def frame():
+            im = old_frame()
+            if scene.state == "shop":
+                im[200:800] = 200
+            return im
+
+        def recognize(node, image, pipeline_override=None):
+            if node == "ProduceChooseConfirm" and scene.clicks and scene.state == "reward":
+                return SimpleNamespace(hit=True, best_result=SimpleNamespace(box=[280, 1060, 160, 60]))
+            return detect(node, image, pipeline_override)
+
+        def click(point):
+            if point in ((150, 1080), (360, 1090)) and accept:
+                scene.state = "shop"
+
+        scene.frame, scene.run_recognition, scene.on_click = frame, recognize, click
+        patch.object(blocked_reward, "selected_card_box_matches",
+                     side_effect=lambda im, box: (box[0] + 60, box[1] + 60) in scene.clicks).start()
+        return action, scene, log
+
+    def test_blacklist_reports_verified_skip_and_restores_generic_confirmation(self):
+        from custom.produce import blocked_reward
+        action, scene, log = self.blocked_scene(skip=True)
+        self.assertTrue(action.run(scene, None))
+        self.assertEqual(scene.clicks, [(150, 1080)])
+        log.info.assert_any_call("奖励牌全在黑名单，已跳过本次选牌")
+        log.warning.assert_not_called()
+        self.assertTrue(scene.get_node_data(blocked_reward.RETURN_NODE)["enabled"])
+        self.assertTrue(blocked_reward.reset_return(scene))
+        self.assertFalse(scene.get_node_data(blocked_reward.RETURN_NODE)["enabled"])
+
+    def test_blacklist_reports_actual_card_after_ownership_check(self):
+        action, scene, log = self.blocked_scene()
+        with patch.object(action, "_limit_acquisition", return_value=(scene.cards(None, None)[2], True)):
+            self.assertTrue(action.run(scene, None))
+        self.assertEqual(scene.clicks, [(440, 880), (360, 1090)])
+        log.info.assert_any_call("奖励牌全在黑名单，已兜底领取「third」")
+        log.warning.assert_not_called()
+
+    def test_swallowed_receive_never_claims_success_or_repeats(self):
+        action, scene, log = self.blocked_scene(accept=False)
+        self.assertTrue(action.run(scene, None))
+        self.assertEqual(scene.clicks.count((360, 1090)), 1)
+        self.assertNotIn("已兜底领取", str(log.info.call_args_list))
+        self.assertIn("结果尚未确认", str(log.warning.call_args_list))
+
+    def test_connection_dialog_over_card_title_never_runs_card_fallback(self):
+        scene = Scene("error")
+        action = ProduceChooseRewardAuto()
+        with patch.object(action, "_reward_kind", return_value="card"), patch.object(
+            action, "_fallback_select"
+        ) as fallback, patch.object(action, "_wait_for_stable_cards") as wait_for_cards:
+            self.assertTrue(action.run(scene, None))
+        wait_for_cards.assert_not_called()
+        fallback.assert_not_called()
+        self.assertEqual(scene.clicks, [])
+
+    def test_blacklist_stale_page_does_not_get_clicks(self):
+        action, scene, log = self.blocked_scene()
+
+        def changed(*args):
+            scene.state = "shop"
+            return args[1], True
+
+        with patch.object(action, "_limit_acquisition", side_effect=changed):
+            self.assertFalse(action.run(scene, None))
+        self.assertEqual(scene.clicks, [])
+
+    def test_blacklist_never_accepts_a_transient_skip_label(self):
+        action, scene, log = self.blocked_scene(skip=True)
+        with patch("custom.produce.blocked_reward._skip_button", side_effect=[(150, 1080), None]):
+            self.assertFalse(action.run(scene, None))
+        self.assertEqual(scene.clicks, [])
+
+    def test_blacklist_no_receipt_without_selected_corners(self):
+        action, scene, log = self.blocked_scene()
+        with patch("custom.produce.blocked_reward.selected_card_box_matches", return_value=False):
+            self.assertFalse(action.run(scene, None))
+        self.assertEqual(len(scene.clicks), 1)
+        self.assertIn("未提交领取", str(log.warning.call_args_list))
 
     def test_two_swallowed_confirmation_clicks_still_count_exactly_one_removal(self):
         scene = Scene(swallowed=2)

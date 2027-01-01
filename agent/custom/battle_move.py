@@ -214,7 +214,7 @@ class MovePicker:
                 break
         if best is None:
             raise RuntimeError("黑醋移动页没有可确认的卡牌，请手动选择后继续")
-        logger.warning(f"黑醋目标未找到，按规则改选：{best[1]}")
+        logger.info(f"黑醋目标未找到，按规则改选：{best[1]}")
         # Scroll back, then freshly locate the fallback; never reuse old-page
         # coordinates, and never rerun indefinitely if the card cannot be found.
         for _ in range(pages):

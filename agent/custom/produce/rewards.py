@@ -26,7 +26,7 @@ from custom.frame_geometry import reference_frame
 from custom.strategy_result import report, left_page
 from maa.agent.agent_server import AgentServer
 
-from . import shared
+from . import shared, blocked_reward
 from .options import ProduceHIFAttributeBase
 
 
@@ -193,6 +193,9 @@ class ProduceChooseRewardAuto(CustomAction):
     DRINK_THROW_CONFIRM_POINT = (515, 1155)
 
     def run(self, context: Context, argv: CustomAction.RunArg) -> bool:
+        if not blocked_reward.reset_return(context):
+            logger.warning("奖励确认流程未能复位，等待重新识别")
+            return False
         image = context.tasker.controller.post_screencap().wait().get()
         if context.tasker.stopping:
             return True
@@ -219,6 +222,12 @@ class ProduceChooseRewardAuto(CustomAction):
             # reward prompt before clicking; on a transition it just returns.
             return self._fallback_select(context, image)
 
+        # A connection dialog can leave the reward title readable behind it.
+        # Yield before probing the row or invoking any recommendation fallback.
+        if isinstance(image, np.ndarray) and shared._detect_disconnect_screen(context, image):
+            logger.debug("奖励页被通信弹窗遮挡，交回网络恢复")
+            return True
+
         lists = shared._load_card_lists()
         blacklist = set(lists["blacklist"]["cards"]) if lists["blacklist"]["enabled"] else set()
         whitelist = set(lists["whitelist"]["cards"]) if lists["whitelist"]["enabled"] else set()
@@ -232,12 +241,14 @@ class ProduceChooseRewardAuto(CustomAction):
             blacklist, whitelist = set(), set()
             logger.info("奖励牌策略：auto-gakumas")
         else:
-            logger.success(f"奖励牌策略: 黑名单={len(blacklist)} 白名单={len(whitelist)}；先除去黑名单，再以白名单/再动/SSR决定是否停止刷新")
+            logger.debug(f"奖励牌策略: 黑名单={len(blacklist)} 白名单={len(whitelist)}；先除去黑名单，再以白名单/再动/SSR决定是否停止刷新")
 
         image, evaluated = self._wait_for_stable_cards(context)
         if not evaluated:
             image, evaluated = self._recover_reward_page(context, allow_remove=shared._REWARD_BUDGETS["remove"].pending_before is not None)
         if not evaluated:
+            if context.tasker.stopping or shared._detect_disconnect_screen(context, image):
+                return True
             if plan:
                 logger.warning("选拔候选未稳定，保留原页重识别")
                 return False
@@ -254,7 +265,7 @@ class ProduceChooseRewardAuto(CustomAction):
         remove_budget = shared._REWARD_BUDGETS["remove"]
         refresh_budget = shared._REWARD_BUDGETS["refresh"]
         if not remove_budget.can_attempt or page_counts["remove"] != remove_budget.remaining:
-            logger.info("除去预算不可用或未确认，直接避开黑名单选择")
+            logger.debug("本页未确认有可用除去次数，不执行除去")
         else:
             for _ in range(self.MAX_REMOVE_ATTEMPTS):
                 if context.tasker.stopping or not remove_budget.can_attempt:
@@ -274,7 +285,9 @@ class ProduceChooseRewardAuto(CustomAction):
                 selected = max(blocked, key=self._selection_key)
                 before_remaining = remove_budget.remaining
                 sequence = remove_budget.confirmed + 1
-                logger.info(f"奖励黑名单命中: {selected['name']}，执行卡牌除去 (本局第 {sequence} 次)")
+                removing_blocked_row = len(blocked) == len(evaluated)
+                prefix = "奖励牌全在黑名单" if removing_blocked_row else "奖励牌命中黑名单"
+                logger.info(f"{prefix}，尝试除去「{selected['name']}」")
                 self._click_card(context, selected)
                 time.sleep(0.25)
                 if context.tasker.stopping:
@@ -298,8 +311,10 @@ class ProduceChooseRewardAuto(CustomAction):
                 next_image, next_evaluated = self._recover_reward_page(context, allow_remove=True)
                 if len(next_evaluated) < 3:
                     remove_budget.suspended = True
+                    if context.tasker.stopping or shared._detect_disconnect_screen(context, next_image):
+                        return True
                     logger.warning("除去尚未核实，保留待确认次数并交回页面恢复")
-                    if plan:
+                    if plan or removing_blocked_row:
                         return False
                     return self._fallback_select(context, next_image)
                 page_counts = self._stable_action_counts(context, next_image)
@@ -313,7 +328,7 @@ class ProduceChooseRewardAuto(CustomAction):
                 if not confirmed_by_result and not remove_budget.confirm(before_remaining, after_remaining):
                     logger.info("除去剩余次数未确认减少，本次不计成功，继续选牌")
                     break
-                logger.success(f"除去已核实：剩余 {before_remaining}→{remove_budget.remaining}，本局确认消耗 {remove_budget.confirmed} 次")
+                logger.info(f"已除去「{selected['name']}」，剩余 {remove_budget.remaining} 次")
 
         refresh_attempt = 0
         while evaluated and not context.tasker.stopping:
@@ -335,7 +350,7 @@ class ProduceChooseRewardAuto(CustomAction):
             all_blocked = not allowed
             if not allowed:
                 allowed = evaluated
-                logger.warning("当前奖励牌均在黑名单，优先使用可确认的再抽选，只有必领且无刷新时才兜底")
+                logger.debug("当前奖励牌均在黑名单，检查可用的刷新和跳过操作")
 
             white = [] if all_blocked else [item for item in allowed if item["name_key"] in whitelist]
             policy_reroll = False
@@ -347,42 +362,46 @@ class ProduceChooseRewardAuto(CustomAction):
                                            **({'reward_controls': controls} if controls is not None else {}))
                 policy_reroll = isinstance(chosen, dict) and chosen.get('policy_action') == 'reroll'
                 if chosen is not None and not policy_reroll:
+                    if all_blocked:
+                        return self._select(context, chosen, blocked_reward.FALLBACK, evaluated, blocked_image=image)
                     return self._select(context, chosen, "HIF 实验评分", evaluated)
                 if chosen is None and getattr(experiment, "strict", False) is True:
                     return False
             if white and not policy_reroll and not plan:
                 selected = max(white, key=self._selection_key)
-                logger.success(f"奖励白名单命中: {selected['name']}，停止刷新并选择")
+                logger.debug(f"奖励白名单命中: {selected['name']}，停止刷新并选择")
                 return self._select(context, selected, "白名单", evaluated)
 
             keep = [] if all_blocked else [item for item in allowed if self._stops_refresh(item)]
             if keep and not policy_reroll and not plan:
                 selected = max(keep, key=self._selection_key)
-                logger.success(
+                logger.debug(
                     f"奖励出现{'再动' if cultivation_extra_action(selected.get('name_key'), selected['extra_action']) == 'yes' else 'SSR'}牌，"
                     "停止刷新"
                 )
                 return self._select(context, selected, "刷新停止条件", evaluated)
 
             if not refresh_budget.can_attempt or page_counts["refresh"] != refresh_budget.remaining:
-                logger.info("刷新预算不可用或未确认，按当前非黑名单牌选择")
+                logger.debug("本页未确认有可用刷新次数，不执行刷新")
                 break
 
             if refresh_attempt >= self.MAX_REFRESH_ATTEMPTS:
-                logger.info("已达到刷新安全上限，按当前非黑名单牌优先级选择")
+                logger.debug("已达到本页刷新上限，不再刷新")
                 break
 
             previous_remaining = refresh_budget.remaining
             refresh_attempt += 1
             reason = route_reason or ('auto-gakumas 请求再抽选' if policy_reroll else '未出现白名单/再动/SSR，尝试再抽选')
-            logger.info(f"{reason} (本页第 {refresh_attempt} 次，本局已用 {refresh_budget.confirmed} 次)")
+            logger.debug(f"{reason} (本页第 {refresh_attempt} 次，本局已用 {refresh_budget.confirmed} 次)")
             # A refresh clicked immediately after a removal can be ignored by
             # the game while the lower controls are still re-enabled.
             time.sleep(0.65)
-            signature = self._scene_signature(image, evaluated) if plan else None
+            signature = self._scene_signature(image, evaluated) if plan or all_blocked else None
             image = context.tasker.controller.post_screencap().wait().get()
             if context.tasker.stopping or shared._detect_disconnect_screen(context, image):
                 return not plan
+            if all_blocked and not blocked_reward.same_row(self, context, image, signature, evaluated):
+                return False
             if self._reward_overlay(context, image):
                 if plan:
                     return False
@@ -400,8 +419,13 @@ class ProduceChooseRewardAuto(CustomAction):
                 next_image, next_evaluated = self._recover_reward_page(context)
             if len(next_evaluated) < 3:
                 refresh_budget.suspended = True
+                if context.tasker.stopping or shared._detect_disconnect_screen(context, next_image):
+                    return True
                 if plan:
                     logger.warning("选拔重抽后的奖励牌未稳定，暂停刷新并重新识别")
+                    return False
+                if all_blocked:
+                    logger.warning("奖励牌全在黑名单，刷新后未确认新候选，暂不领取")
                     return False
                 if policy_reroll:
                     experiment.stop(context, '再抽选后的奖励牌未稳定')
@@ -410,21 +434,34 @@ class ProduceChooseRewardAuto(CustomAction):
                 return self._fallback_select(context, next_image)
             page_counts = self._stable_action_counts(context, next_image)
             current_remaining = page_counts["refresh"]
+            previous_keys = {item["name_key"] for item in evaluated}
             image, evaluated = next_image, next_evaluated
             if not refresh_budget.confirm(previous_remaining, current_remaining):
                 # The last counter can disappear while all three offers change.
                 # confirm() suspends spending. Re-evaluate this row exactly as a
                 # normal offer, including whitelist and route-specific rules.
-                logger.info("刷新剩余次数未确认减少，本次不计成功，暂停刷新并重评当前候选")
+                prefix = "奖励牌全在黑名单，" if all_blocked else ""
+                if previous_keys != {item["name_key"] for item in evaluated}:
+                    logger.info(f"{prefix}刷新后候选已变化，剩余次数未确认")
+                else:
+                    logger.warning(f"{prefix}已尝试刷新，未确认刷新生效，按当前候选继续")
                 continue
-            logger.success(f"刷新已核实：剩余 {previous_remaining}→{current_remaining}，本局确认消耗 {refresh_budget.confirmed} 次")
+            prefix = "奖励牌全在黑名单，" if all_blocked else "奖励牌"
+            logger.info(f"{prefix}已刷新，剩余 {current_remaining} 次")
 
         if plan:
             return False
         allowed = [item for item in evaluated if item["name_key"] not in blacklist]
-        pool = allowed or evaluated
-        if pool:
-            selected = max(pool, key=self._selection_key)
+        if context.tasker.stopping:
+            return False
+        if not allowed and evaluated:
+            skipped = blocked_reward.try_skip(self, context, image, evaluated)
+            if skipped is not None:
+                return skipped
+            selected = max(evaluated, key=self._selection_key)
+            return self._select(context, selected, blocked_reward.FALLBACK, evaluated, blocked_image=image)
+        if allowed:
+            selected = max(allowed, key=self._selection_key)
             return self._select(context, selected, "再动与稀有度", evaluated)
         return self._fallback_select(context, image)
 
@@ -456,12 +493,12 @@ class ProduceChooseRewardAuto(CustomAction):
         # four cards and therefore offer more accidental feature matches.
         card_prompt = context.run_recognition("ProduceChooseCardRewardFlag", image)
         if card_prompt and card_prompt.hit:
-            logger.info("奖励类型识别：卡牌（命中卡牌奖励标题）")
+            logger.debug("奖励类型识别：卡牌（命中卡牌奖励标题）")
             return "card"
 
         prompt = context.run_recognition("ProduceChooseDrinkRewardFlag", image)
         if prompt and prompt.hit:
-            logger.info("奖励类型识别：饮料（命中饮料奖励标题）")
+            logger.debug("奖励类型识别：饮料（命中饮料奖励标题）")
             return "drink"
 
         item = context.run_recognition("ProduceChooseItemFlag", image)
@@ -470,7 +507,7 @@ class ProduceChooseRewardAuto(CustomAction):
 
         reject = context.run_recognition("ProduceChooseSkip", image)
         if reject and reject.hit:
-            logger.info("奖励类型识别：饮料（命中满栏不领取控件）")
+            logger.debug("奖励类型识别：饮料（命中满栏不领取控件）")
             return "drink"
 
         # On the supply animation there is no reward panel at all.  Do not
@@ -503,7 +540,7 @@ class ProduceChooseRewardAuto(CustomAction):
             },
         )
         if icons and icons.hit:
-            logger.info("奖励类型识别：饮料（奖励槽命中饮料图标）")
+            logger.debug("奖励类型识别：饮料（奖励槽命中饮料图标）")
             return "drink"
 
         return "unknown"
@@ -748,7 +785,8 @@ class ProduceChooseRewardAuto(CustomAction):
         box = cls.REWARD_SLOTS[index]
         point = (box[0] + box[2] // 2, box[1] + box[3] // 2)
         context.tasker.controller.post_click(*point).wait()
-        logger.success(f"饮料奖励选择: index={index + 1} reason={reason} point={point}")
+        logger.info(f"饮料奖励选择第 {index + 1} 瓶")
+        logger.debug(f"饮料奖励选择: index={index + 1} reason={reason} point={point}")
         return True
 
     @classmethod
@@ -792,7 +830,7 @@ class ProduceChooseRewardAuto(CustomAction):
                 return True
             x, y, w, h = boxes[0]
             context.tasker.controller.post_click(x + w // 2, y + h // 2).wait()
-            logger.info(f"饮料奖励选择不领取: reason={reason}")
+            logger.info(f"饮料奖励选择不领取，{reason}")
             return True
         logger.warning("饮料弹窗尚未关闭，停止本次点击，等待重识别")
         return True
@@ -890,7 +928,7 @@ class ProduceChooseRewardAuto(CustomAction):
             return False
         result = cls._wait_discard_receipt(context, before_count)
         if result:
-            logger.success(f"已丢弃现有饮料: {name} slot={slot + 1}")
+            logger.info(f"已丢弃第 {slot + 1} 格饮料「{name}」")
         return result
 
     @classmethod
@@ -925,9 +963,9 @@ class ProduceChooseRewardAuto(CustomAction):
         stable = state.get("stable", True)
         reward_text = ", ".join(f"{index + 1}:{item['name']}" for index, item in reward.items())
         inventory_text = ", ".join(f"{index + 1}:{item['name']}" for index, item in inventory.items())
-        logger.info(f"饮料奖励现场识别: full={full} occupied={sorted(occupied)} reward={{{reward_text}}} inventory={{{inventory_text}}}")
+        logger.debug(f"饮料奖励现场识别: full={full} occupied={sorted(occupied)} reward={{{reward_text}}} inventory={{{inventory_text}}}")
         if state.get("capacity_confirmed") and state.get("unknown_inventory"):
-            logger.info(f"饮料栏位已满；已看到但名称未确认的栏位={sorted(i + 1 for i in state['unknown_inventory'])}，腾位前按详情核名")
+            logger.debug(f"饮料栏位已满；已看到但名称未确认的栏位={sorted(i + 1 for i in state['unknown_inventory'])}，腾位前按详情核名")
 
         # Never keep clicking drink coordinates when the live page explicitly
         # says it is a card reward.  This second check covers a title that
@@ -935,7 +973,7 @@ class ProduceChooseRewardAuto(CustomAction):
         if not reward:
             card_prompt = context.run_recognition("ProduceChooseCardRewardFlag", image)
             if card_prompt and card_prompt.hit:
-                logger.warning("饮料奖励复核失败：奖励槽未识别到目标饮料且命中卡牌标题；立即切回卡牌策略")
+                logger.debug("复核命中卡牌标题，切回卡牌策略")
                 return False
 
         current_ids = {item["id"] for item in inventory.values()}
@@ -1115,7 +1153,7 @@ class ProduceChooseRewardAuto(CustomAction):
                 recorded = budget.remaining if budget.remaining is not None else "未知"
                 if budget.pending_before is not None:
                     recorded = f"待确认（操作前 {budget.pending_before}）"
-                logger.info(
+                logger.debug(
                     f"{label}预算：本页显示={visible if visible is not None else '未确认'}，"
                     f"确认消耗={budget.confirmed}，记录剩余={recorded}，"
                     f"暂停尝试={budget.suspended}"
@@ -1164,7 +1202,7 @@ class ProduceChooseRewardAuto(CustomAction):
             previous_signature = signature
             time.sleep(0.35)
         if best_evaluated:
-            logger.warning("奖励牌动画超时但已取得完整有效帧，使用最后一个有效画面")
+            logger.debug("奖励牌动画超时但已取得完整有效帧，使用最后一个有效画面")
             return best_image, best_evaluated
         if last_evaluated:
             shared._save_card_diagnostic(last_image, "reward-unstable", last_evaluated)
@@ -1390,12 +1428,16 @@ class ProduceChooseRewardAuto(CustomAction):
         fresh = context.tasker.controller.post_screencap().wait().get()
         return (chosen, True) if source_same(fresh) else (None, False)
 
-    def _select(self, context: Context, selected: dict, reason: str, candidates=None, *, route_image=None) -> bool:
+    def _select(self, context: Context, selected: dict, reason: str, candidates=None, *, route_image=None, blocked_image=None) -> bool:
         if context.tasker.stopping:
-            return route_image is None
+            return route_image is None and blocked_image is None
         image = context.tasker.controller.post_screencap().wait().get()
+        if blocked_image is not None:
+            signature = self._scene_signature(blocked_image, candidates)
+            if not blocked_reward.same_row(self, context, image, signature, candidates):
+                return False
         if shared._detect_disconnect_screen(context, image):
-            return route_image is None
+            return route_image is None and blocked_image is None
         if self._reward_overlay(context, image):
             if route_image is not None:
                 return False
@@ -1409,14 +1451,21 @@ class ProduceChooseRewardAuto(CustomAction):
         else:
             selected, restored = self._limit_acquisition(context, selected, candidates or [selected], image, shared._load_card_lists())
         if selected is None or not restored:
+            if reason == blocked_reward.FALLBACK:
+                logger.info("奖励牌全在黑名单，持牌核对未通过，暂不领取")
             return False  # ProduceActionYield: re-recognize, never Receive.
         image = context.tasker.controller.post_screencap().wait().get()
         if context.tasker.stopping:
+            return False
+        if blocked_image is not None and not blocked_reward.same_row(self, context, image, signature, candidates):
+            logger.info("持牌核对后奖励页已变化，重新查看候选")
             return False
         if route_image is not None and (not reference_frame(image)
             or not self._reward_frames_stable(self._scene_signature(route_image, candidates), self._scene_signature(image, candidates))
             or self._reward_kind(context, image) != "card"):
             logger.info("选拔奖励内容发生变化，放弃旧坐标并重识别")
+            return False
+        if context.tasker.stopping or shared._detect_disconnect_screen(context, image):
             return False
         if not selected_card_box_matches(image, selected['box']):
             self._click_card(context, selected)
@@ -1436,11 +1485,15 @@ class ProduceChooseRewardAuto(CustomAction):
             else:
                 logger.info("选拔奖励未确认选中框，暂不领取")
                 return False
-        logger.success(
+        logger.debug(
             f"奖励卡选择: reason={reason} name={selected['name']} rarity={selected['rarity']} "
             f"extra_action={selected['extra_action']} priority={selected['priority']} "
             f"box={selected['box']}"
         )
+        if reason == blocked_reward.FALLBACK:
+            return blocked_reward.confirm_fallback(self, context, image, candidates, selected)
+        if route_image is None:
+            logger.info(f"奖励牌按{reason}选择「{selected['name']}」")
         return True
 
     def _fallback_select(self, context: Context, image) -> bool:
@@ -1483,7 +1536,8 @@ class ProduceChooseRewardAuto(CustomAction):
             box[0] + box[2] // 2,
             box[1] + box[3] // 2 + y_offset,
         ).wait()
-        logger.info(f"奖励选择回退: {node}, marker_box={box}")
+        logger.info("奖励牌保底选择了游戏推荐项")
+        logger.debug(f"奖励选择回退: {node}, marker_box={box}")
         return True
 
 
@@ -1537,7 +1591,7 @@ class ProduceHIFChangeAuto(ProduceHIFAttributeBase):
                 if stable >= 2:
                     item.update(current)
                     item["priority"] = rarity_priority(item["rarity"], item.get("extra_action", "unknown"))
-                    logger.info(f"换牌目标卡图兜底确认：{item['name']} box={item['box']}")
+                    logger.debug(f"换牌目标卡图兜底确认：{item['name']} box={item['box']}")
                     break
         return cards
 
@@ -2000,7 +2054,8 @@ class ProduceHIFChangeSourceAuto(ProduceHIFAttributeBase):
             if not selected_card_box_matches(image, selected["box"]):
                 ProduceChooseRewardAuto._click_card(context, selected)
         ranking = f"auto-gakumas 分数={selected['policy_score']}" if 'policy_score' in selected else f"删除优先级={selected['delete_rank']}"
-        logger.info(f"HIF换出牌：{selected['name']} rarity={selected['rarity']} {ranking} box={selected['box']}")
+        logger.info(f"HIF换出牌「{selected['name']}」")
+        logger.debug(f"HIF换出牌：{selected['name']} rarity={selected['rarity']} {ranking} box={selected['box']}")
         clicked = False
         identity_frames = 0
         before = None
@@ -2275,7 +2330,8 @@ class ProduceHIFChangeSourceAuto(ProduceHIFAttributeBase):
             pages = [number + 1 for number in sorted(unresolved_pages)]
             if not change:
                 # Keep the shop's irreversible deletion policy unchanged.
-                logger.info(f"删除搜索：第 {pages} 页仍有卡牌身份未确认，本次跳过删除，保护卡牌")
+                logger.debug(f"删除搜索：第 {pages} 页仍有卡牌身份未确认，本次跳过删除，保护卡牌")
+                logger.info("部分卡牌身份未确认，本次跳过删除，保护卡牌")
                 return None
             logger.info(f"换出搜索：第 {pages} 页存在未识别牌，保护未知牌；继续按已识别候选的全局最优「{best['name'] if best else '无'}」处理")
         if best is None:

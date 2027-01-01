@@ -5,11 +5,11 @@ import time
 from typing import Any, Dict, List, Optional
 
 from utils import logger
-from custom.cultivation_hud import read_schedule_health, read_points
+from custom import hif_selection_route
 from maa.context import Context
 from maa.custom_action import CustomAction
+from custom.cultivation_hud import read_points, read_schedule_health
 from maa.agent.agent_server import AgentServer
-from custom import hif_selection_route
 
 
 class ProduceChooseEventBase(CustomAction):
@@ -52,12 +52,12 @@ class ProduceChooseEventBase(CustomAction):
     def run(self, context: Context, argv: CustomAction.RunArg) -> bool:
         from .shop import ProduceShoppingAuto
 
-        logger.success("事件: 选择事件")
+        logger.debug("事件: 选择事件")
 
         preference = self._get_preference(context, argv)
         self.first = preference["first"]
         self.second = preference["second"]
-        logger.info(f"第一属性: {self.first}, 第二属性: {self.second}")
+        logger.debug(f"第一属性: {self.first}, 第二属性: {self.second}")
 
         image = self._get_screenshot(context)
 
@@ -89,7 +89,7 @@ class ProduceChooseEventBase(CustomAction):
 
         # 休息前检查：次数用完（检测到"あと0回"）时不可休息，改选其他事件
         if best_event.get("run_task") == "ProduceChooseRest" and not self._is_rest_available(context, image):
-            logger.warning("休息次数已用完，改选其他事件")
+            logger.info("休息次数已用完，改选其他事件")
             best_event = self._choose_best_event(suggestion, health_data, points, score, events, allow_rest=False)
             if not best_event:
                 logger.info("无可用事件")
@@ -223,7 +223,7 @@ class ProduceChooseEventBase(CustomAction):
         if events:
             fallback = self._find_any_event(events)
             if fallback:
-                logger.warning(f"所有优先级未命中，保底选择: {fallback['name']}")
+                logger.info(f"所有优先级未命中，保底选择: {fallback['name']}")
                 return fallback
 
         return None
@@ -248,7 +248,7 @@ class ProduceChooseEventBase(CustomAction):
         context.tasker.controller.post_click(x, y).wait()
         time.sleep(self.ACTION_DELAY)
         if run_task:
-            logger.info(f"执行任务{run_task}")
+            logger.debug(f"执行任务{run_task}")
             context.run_task(run_task)
         return True
 
@@ -309,7 +309,7 @@ class ProduceChooseEventBase(CustomAction):
             return ""
 
         suggestion_text = "".join(item.text for item in reco_detail.filtered_results)
-        logger.info(f"老师建议: {suggestion_text}")
+        logger.debug(f"老师建议: {suggestion_text}")
         return suggestion_text
 
     _get_health = staticmethod(read_schedule_health)
@@ -337,7 +337,7 @@ class ProduceChooseEventBase(CustomAction):
                 score[["Vo", "Da", "Vi"][i]] = current_score
                 score["max"] = max_score if score["max"] < max_score < 9999 else score["max"]
         try:
-            logger.info(f"当前得分: Vo={score['Vo']}, Da={score['Da']}, Vi={score['Vi']}, Max={score['max']}")
+            logger.debug(f"当前得分: Vo={score['Vo']}, Da={score['Da']}, Vi={score['Vi']}, Max={score['max']}")
             return score
         except ValueError:
             logger.warning("积分数据解析失败")
@@ -364,7 +364,7 @@ class ProduceChooseEventBase(CustomAction):
                 available_events.append({event_name: reco_detail.best_result.box})
                 available_events_name += f"{event_name}, "
 
-        logger.info(f"可用事件: {available_events_name.rstrip(', ')}")
+        logger.debug(f"可用事件: {available_events_name.rstrip(', ')}")
         logger.debug(available_events)
         return available_events
 

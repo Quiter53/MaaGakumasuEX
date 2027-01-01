@@ -1127,6 +1127,7 @@
             "[JumpBack]ProduceDisconnectError",
             "[JumpBack]ProduceDisconnectTitle",
             "[JumpBack]ProduceDisconnectHome",
+            "ProduceRewardHandled",
             "ProduceCloseOwnedDeck",
             "ProduceCloseCardDetail",
             "ProduceCancelRewardRemoveDialog",
@@ -2055,6 +2056,7 @@
             "[JumpBack]ProduceDisconnectError",
             "[JumpBack]ProduceDisconnectTitle",
             "[JumpBack]ProduceDisconnectHome",
+            "ProduceRewardHandled",
             "ProduceCloseOwnedDeck",
             "ProduceCloseCardDetail",
             "ProduceCancelRewardRemoveDialog",
@@ -2146,6 +2148,15 @@
                     "(移除|删除|刪除|除去).*(成功|完成)"
                 ]
             }
+        },
+        "action": {
+            "type": "DoNothing"
+        }
+    },
+    "ProduceRewardHandled": {
+        "enabled": false,
+        "recognition": {
+            "type": "DirectHit"
         },
         "action": {
             "type": "DoNothing"

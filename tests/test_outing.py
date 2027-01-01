@@ -336,3 +336,7 @@ def test_receipt_needs_two_changed_nonblank_frames(screen, monkeypatch):
     assert not left_page(screen.ctx, screen.image, lambda _: True)
     get.side_effect = [screen.image, changed, changed]
     assert left_page(screen.ctx, screen.image, lambda _: False)
+    get.side_effect = [screen.image] * 5 + [changed, None, changed, changed]
+    assert left_page(screen.ctx, screen.image, lambda _: False, 12)
+    get.side_effect = [screen.image] * 5 + [changed, None, changed]
+    assert not left_page(screen.ctx, screen.image, lambda _: False, 8)

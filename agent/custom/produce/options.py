@@ -200,7 +200,7 @@ class ProduceChooseOptionsAuto(CustomAction):
             if all("null" in opt for opt in options):
                 logger.debug("只识别到无属性按钮，尚未确认外出标题，重新识别")
                 return True
-        logger.info("可用选项: " + ", ".join("无属性" if "null" in opt else next(iter(opt)) for opt in options))
+        logger.debug("可用选项: " + ", ".join("无属性" if "null" in opt else next(iter(opt)) for opt in options))
         score = self._get_current_score(context, image) or {"Vo": 0, "Da": 0, "Vi": 0, "max": 1}
 
         # 计算选择
@@ -210,13 +210,14 @@ class ProduceChooseOptionsAuto(CustomAction):
         all_attrs = ["Vo", "Da", "Vi"]
         third = next(attr for attr in all_attrs if attr != self.first and attr != self.second)
         third_score = score.get(third, 0)
-        logger.info(f"第一属性 {self.first}={first_score}, 第二属性 {self.second}={second_score}, 第三属性 {third}={third_score}")
+        logger.debug(f"第一属性 {self.first}={first_score}, 第二属性 {self.second}={second_score}, 第三属性 {third}={third_score}")
 
         # 第三属性达到控制线后，营业选项固定补第二属性，防止第三属性
         # 继续拉开差距；尚未超过控制线时保留原有随机分配。
         if third_score > self.THIRD_ATTR_FORCE_SECOND_THRESHOLD:
             choice = self.second
-            logger.info(f"第三属性 {third}={third_score} > {self.THIRD_ATTR_FORCE_SECOND_THRESHOLD}，营业固定选择第二属性: {choice}")
+            logger.debug(f"第三属性 {third}={third_score} > {self.THIRD_ATTR_FORCE_SECOND_THRESHOLD}，营业固定选择第二属性: {choice}")
+            logger.info(f"营业按属性上限选择第二属性 {choice}")
         elif random.random() < self.THIRD_ATTR_PROBABILITY:
             choice = third
             logger.debug(f"随机数 < {self.THIRD_ATTR_PROBABILITY}，选择第三属性: {choice}")
@@ -298,7 +299,7 @@ class ProduceChooseOptionsAuto(CustomAction):
                 score[["Vo", "Da", "Vi"][i]] = current_score
                 score["max"] = max_score if score["max"] < max_score < 9999 else score["max"]
         try:
-            logger.info(f"当前得分: Vo={score['Vo']}, Da={score['Da']}, Vi={score['Vi']}, Max={score['max']}")
+            logger.debug(f"当前得分: Vo={score['Vo']}, Da={score['Da']}, Vi={score['Vi']}, Max={score['max']}")
             return score
         except ValueError:
             logger.warning("积分数据解析失败")
@@ -481,7 +482,7 @@ class ProduceChooseMirrorAuto(CustomAction):
                 text = "".join(filter(lambda c: c.isdigit(), result.text.replace(",", "")))
                 mirror[text] = [box[0], box[1], box[2], box[3]]
         mirror = dict(sorted(mirror.items(), key=lambda x: int(x[0])))
-        logger.info(f"当前试镜门槛分数: {list(mirror.keys())}")
+        logger.debug(f"当前试镜门槛分数: {list(mirror.keys())}")
         return mirror
 
     @staticmethod
@@ -639,7 +640,8 @@ class ProduceHIFAttributeBase(CustomAction):
                 clicks = clicks + 1 if clicked_stage == "event" else 1
                 clicked_stage, clicked_image = "event", image.copy()
                 previous = None
-                logger.info(f"HIF{label}: 点击日程入口 {attribute} box={row[1]}，等待属性/选项页面")
+                logger.debug(f"HIF{label}: 点击日程入口 {attribute} box={row[1]}，等待属性/选项页面")
+                logger.info(f"HIF{label}选择 {attribute}")
             elif read_hif_lesson_header(context, image):
                 # The preview retains its header even if a scrim/long label
                 # defeats both row readers. Missing rows are NOT completion.

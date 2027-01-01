@@ -1,5 +1,5 @@
-import json
 import sys
+import json
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'agent'))
@@ -15,6 +15,18 @@ def test_diagnostics_do_not_leak_into_concise_output():
     assert concise_message('ProduceCardsAuto remaining=7', 'DEBUG') is None
     assert concise_message('出牌失败: roi=[1,2,3,4]', 'ERROR') == '操作未完成，请查看详细日志。'
     assert concise_message('已选择卡牌，置信度: 0.95', 'INFO') == '已选择卡牌'
+
+
+def test_normal_policy_results_survive_while_diagnostics_only_reach_detailed_logs():
+    for detail in ("刷新预算：本页显示=未确认，暂停尝试=False", "执行任务ProduceWorkEntry",
+                   "奖励牌策略: 黑名单=27 白名单=0", "卡牌状态未确认None"):
+        assert concise_message(detail, "INFO") is None
+    for result in ("已刷新，剩余 1 次", "已跳过本次选牌", "已兜底领取「キセキの魔法」"):
+        message = "奖励牌全在黑名单，" + result
+        assert concise_message(message, "INFO") == message
+    assert concise_message("试镜 62,000, 点击坐标: (190, 380)", "INFO") == "试镜 62,000"
+    warning = "奖励牌全在黑名单，已提交跳过，结果尚未确认"
+    assert concise_message(warning, "WARNING") == warning
 
 
 def test_play_duration_survives_concise_filter_without_other_parameters():

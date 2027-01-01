@@ -147,7 +147,8 @@ class ProduceRecoverConnectionAuto(CustomAction):
             if index == 0:
                 logger.warning("网络重试：检测到通信错误，先点击右侧标准重试点")
             else:
-                logger.warning(f"网络重试：弹窗仍存在，枚举右侧重试按钮安全点 {index + 1}/{len(self.NETWORK_RETRY_POINTS)}: {point}")
+                logger.info("通信尚未恢复，正在重试")
+                logger.debug(f"网络重试：弹窗仍存在，枚举右侧重试按钮安全点 {index + 1}/{len(self.NETWORK_RETRY_POINTS)}: {point}")
             context.tasker.controller.post_click(*point).wait()
             return True
 

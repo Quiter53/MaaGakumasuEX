@@ -33,9 +33,9 @@ def concise_message(message, level):
     play_time = re.fullmatch(r"出牌点击已观察\s+耗时[:：](\d+(?:\.\d+)?)秒", message)
     if play_time:
         return f"出牌点击已观察（耗时 {play_time[1]} 秒）"
-    message = re.sub(r"[,，；;]\s*(?:坐标|box|roi|score|margin|source|来源|置信度|候选|耗时|参数|原因)[：:=].*", "", message, flags=re.I)
+    message = re.sub(r"[,，；;]\s*(?:点击坐标|坐标|box|roi|score|margin|source|来源|置信度|候选|耗时|参数|原因)[：:=].*", "", message, flags=re.I)
     message = re.sub(r"\s*耗时[:：].*", "", message)
-    if re.search(r"\b[A-Za-z_][\w.-]*\s*=|\b(?:Produce\w+|OCR|ONNX|Traceback|Exception|PID)\b|[A-Za-z]:[\\/]|\.py\b|\{['\"]", message):
+    if re.search(r"[\w.-]\s*=|Produce[A-Z]\w+|(?<![A-Za-z])(?:OCR|ONNX|Traceback|Exception|PID|True|False|None)(?![A-Za-z])|[A-Za-z]:[\\/]|\.py\b|\{['\"]", message):
         if level in ("ERROR", "CRITICAL"):
             return "操作未完成，请查看详细日志。"
         if level == "WARNING":

@@ -19,18 +19,21 @@ def report(action, result, detail, *, recovery=False):
         logger.info(message)
 
 
-def left_page(context, before, still_present):
+def left_page(context, before, still_present, attempts=6):
     """Only acknowledge a transition on two fresh changed, nonblank frames."""
     from .produce.shared import _detect_disconnect_screen
 
     previous = before[120:1120:8, 40:680:8, :3].astype(np.int16)
     consecutive = 0
-    for _ in range(6):
+    for _ in range(attempts):
         if context.tasker.stopping:
             return False
         time.sleep(.25)
         current = context.tasker.controller.post_screencap().wait().get()
-        if not reference_frame(current) or _detect_disconnect_screen(context, current):
+        if not reference_frame(current):
+            consecutive = 0
+            continue
+        if _detect_disconnect_screen(context, current):
             return False
         pixels = current[120:1120:8, 40:680:8, :3]
         changed = pixels.std() > 10 and np.abs(pixels - previous).mean() > 12
