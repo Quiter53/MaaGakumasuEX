@@ -10,8 +10,42 @@ from custom.owned_deck import RowCounts
 from custom.card_visual import normalize_card_name
 from custom.frame_geometry import reference_frame
 from custom.square_identity import match
+from custom.strategy_result import report
 
 from . import shared
+
+
+def customization_grid(image, boxes, guidance):
+    """Keep detector coordinates. Guidance has larger tiles than the shop list."""
+    large = []
+    if guidance:
+        for box in boxes:
+            x, y, width, height = map(int, box)
+            if not (128 <= width <= 152 and 128 <= height <= 152 and abs(width - height) <= 12
+                    and 32 <= x and x + width <= 688 and 560 <= y and y + height <= 998):
+                continue
+            if not any(abs(x - other[0]) <= 12 and abs(y - other[1]) <= 12 for other in large):
+                large.append([x, y, width, height])
+    if large:
+        # The four column centres are 120, 280, 440 and 600. A wide detection
+        # spanning two rows is not a tile. Never fill holes from the pitch.
+        tiles, pitch = large, 160
+    else:
+        tiles, pitch = normalize_deck_boxes(image, boxes, top=560, bottom=1050), 146
+    rows = []
+    for box in sorted(tiles, key=lambda b: b[1]):
+        if not rows or abs(rows[-1][0][1] - box[1]) >= 10:
+            rows.append([])
+        rows[-1].append(box)
+    for row in rows:
+        row.sort(key=lambda box: box[0])
+    if not rows or any(len(row) != 4 for row in rows[:-1]) or len(rows[-1]) > 4:
+        raise InterruptedError("自定义牌库未完整识别，行内卡数不足")
+    if any(abs(b[0] + b[2] / 2 - (360 + (i - 1.5) * pitch)) > 16 for row in rows for i, b in enumerate(row)):
+        raise InterruptedError("自定义牌库列位置不一致")
+    if any(abs(b[0][1] - a[0][1] - pitch) > 15 for a, b in zip(rows, rows[1:])):
+        raise InterruptedError("自定义牌库行间距异常")
+    return rows
 
 
 class CustomizationSession:
@@ -87,31 +121,21 @@ class CustomizationSession:
     def grid(self):
         image, page = self.stable("list")
         detail = self.context.run_recognition("ProduceRecognitionCards", image)
-        boxes = normalize_deck_boxes(image, [list(r.box) for r in (detail.all_results or [])], top=560, bottom=1050) if detail else []
+        boxes = [list(r.box) for r in (detail.all_results or [])] if detail else []
+        rows = customization_grid(image, boxes, self.guidance)
         grouped = []
-        for box in sorted(boxes, key=lambda b: (b[1], b[0])):
-            x, y, w, h = box
-            group = next((r for r in grouped if abs(r[0]["box"][1] - y) < 10), None)
-            if group is None:
-                group = []
-                grouped.append(group)
-            art = match(image, box)
-            cx, cy = round(x + w / 2), round(y + h / 2)
-            group.append(
-                dict(
+        for row in rows:
+            group = []
+            for box in row:
+                x, y, w, h = box
+                art = match(image, box)
+                cx, cy = round(x + w / 2), round(y + h / 2)
+                group.append(dict(
                     box=box,
                     name_key=normalize_card_name(art["name"]) if art else None,
                     pixels=image[cy - 32 : cy + 32, cx - 32 : cx + 32, :3].copy(),
-                )
-            )
-        for group in grouped:
-            group.sort(key=lambda c: c["box"][0])
-        if (
-            not grouped
-            or any(len(row) != 4 for row in grouped[:-1])
-            or any(abs(c["box"][0] - (82 + 146 * i)) > 16 for row in grouped for i, c in enumerate(row))
-        ):
-            raise InterruptedError("自定义牌库未完整识别")
+                ))
+            grouped.append(group)
         badges = vision.rows(self.context, image, [60, 560, 600, 490])
         for group in grouped:
             for cell in group:
@@ -130,8 +154,14 @@ class CustomizationSession:
         if self.context.tasker.stopping:
             raise InterruptedError
         boxes = [cell["box"] for row in current[2] for cell in row]
-        distance = deck_scroll_distance(boxes, top=560, overlap=True)
-        start, end = (1035, 1035 - distance) if forward else (580, 580 + distance)
+        if self.guidance and boxes and all(b[2] >= 128 for b in boxes):
+            # Drag within the actual list, above the quota and action buttons.
+            # Two complete rows advance by one, keeping one row for stitching.
+            distance = max(60, min(160, max(b[1] for b in boxes) - 635))
+            start, end = (912, 912 - distance) if forward else (650, 650 + distance)
+        else:
+            distance = deck_scroll_distance(boxes, top=560, overlap=True)
+            start, end = (1035, 1035 - distance) if forward else (580, 580 + distance)
         # Keep a complete overlap row. Releasing a fast drag immediately lets
         # Unity inertia skip that row even when the requested distance is small.
         if not scroll_list(self.context, (665, start), (665, end)):
@@ -322,9 +352,9 @@ class CustomizationSession:
                     self.shop._visit_state(self.context, custom_pending=False, custom_blocked=False)
                 self.last_menu = page if decremented else None
                 if self.balance_pending:
-                    logger.info(f"自定义效果已确认：{target['name']}，选项 {index + 1}，返回商店后核对扣款")
+                    report("自定义", "待确认", f"{target['name']} 选项 {index + 1} 效果已确认，回商店核对扣款")
                 else:
-                    logger.success(f"自定义完成：{target['name']}，选项 {index + 1}，剩余积分 {after}")
+                    report("自定义", "成功", f"{target['name']} 选项 {index + 1} 已核对效果和扣款，剩余 {after} P")
                 return "bought"
             # Same neutral corner used for shop acquisition/reveal animations.
             # Only this submitted transaction owns the taps; never tap menus,
@@ -406,7 +436,7 @@ class CustomizationSession:
                         if self.balance_pending:
                             self.shop._visit_state(self.context, custom_pending=False, custom_blocked=False)
                             self.balance_pending = False
-                            logger.success(f"自定义扣款已确认，商店余额 {actual}")
+                            report("自定义", "成功", f"效果与扣款已确认，商店余额 {actual} P")
                         return image
                 else:
                     confirmed = 0
@@ -424,7 +454,7 @@ class CustomizationSession:
         self.guidance = True
         try:
             if not self.rules:
-                logger.info("特别指导未启用自动自定义或未配置目标卡，退出指导")
+                report("特别指导自定义", "跳过", "未启用或未配置目标卡")
                 return
             if self.shop._visit_state(self.context).get("custom_blocked"):
                 return
@@ -439,11 +469,11 @@ class CustomizationSession:
             jobs = self.scan() if page["quota"] > 0 else []
             if not jobs:
                 if not page["quota"]:
-                    logger.info("特别指导名额已用完，退出指导")
+                    report("特别指导自定义", "跳过", "名额已用完")
                 elif self.scan_incomplete:
-                    logger.info("特别指导有卡牌未读清，未确认可自定义的目标卡，退出指导")
+                    report("特别指导自定义", "未确认", "有卡牌未读清，未确认可自定义目标")
                 else:
-                    logger.info("特别指导扫描完成，没有需要自定义的目标卡，退出指导")
+                    report("特别指导自定义", "跳过", "没有需要自定义的目标卡")
                 return
             for job in jobs:
                 if page["quota"] == 0:
@@ -455,7 +485,7 @@ class CustomizationSession:
                 outcome = self.customize_card(target, menu)
                 # Keep already completed operations if the next one is costly.
                 if outcome == "budget":
-                    logger.info("特别指导积分不足，保留已完成进度并结束指导")
+                    report("特别指导自定义", "跳过", "积分不足，保留已完成进度")
                     break
                 image, menu = self.stable("menu", target["key"])
                 self.click(menu["back"])
@@ -466,8 +496,7 @@ class CustomizationSession:
         except (InterruptedError, ValueError, KeyError, TypeError) as error:
             if not self.context.tasker.stopping:
                 self.shop._visit_state(self.context, custom_blocked=True)
-                logger.warning("本次特别指导未完整确认，保留进度并结束指导")
-                logger.debug(f"特别指导暂缓原因：{error}")
+                report("特别指导自定义", "未完成", f"{error}，保留进度，不重复扣款")
         finally:
             # Return from a card menu via its observed control. The existing
             # guidance exit node owns leaving the event, never a shop refresh.
@@ -580,6 +609,5 @@ class CustomizationSession:
             if self.context.tasker.stopping:
                 return None, None
             self.shop._visit_state(self.context, custom_blocked=True)
-            logger.warning("本轮自定义画面或扣款结果未确认，保留已完成进度并返回商店")
-            logger.debug(f"自定义暂缓原因：{error}")
+            report("商店自定义", "未确认", f"{error}，保留进度并返回商店")
             return self.leave(), None

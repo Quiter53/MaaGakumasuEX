@@ -265,3 +265,63 @@ def test_resume_badged_outing_with_a_long_highlighted_title(case, monkeypatch):
     else:
         assert box is None
     ctx.tasker.controller.post_click.assert_not_called()
+
+
+def remember_attempts(context):
+    nodes = {}
+    context.get_node_data.side_effect = nodes.get
+    context.override_pipeline.side_effect = nodes.update
+
+
+def test_repeated_outing_forces_recovery_then_stops(screen, monkeypatch):
+    remember_attempts(screen.ctx)
+    screen.offers = ["?"] * 3
+    report = Mock()
+    monkeypatch.setattr(outing, "report", report)
+    recovery = Mock(wraps=outing.recovered_page)
+    monkeypatch.setattr(outing, "recovered_page", recovery)
+    outing.choose_outing(screen.ctx, screen.image)
+    recovery.assert_not_called()
+    outing.choose_outing(screen.ctx, screen.image)
+    recovery.assert_called()
+    screen.ctx.tasker.post_stop.assert_not_called()
+    previous = screen.actions.copy()
+    outing.choose_outing(screen.ctx, screen.image)
+    assert screen.actions == previous
+    assert all(action == "preview" for action, _ in previous)
+    screen.ctx.tasker.post_stop.assert_called_once()
+    assert report.call_args.kwargs["recovery"] and "连续两轮" in report.call_args.args[2]
+
+
+@pytest.mark.parametrize("verified", [True, False])
+def test_submission_needs_page_change_and_blocks_duplicate_cost(screen, monkeypatch, verified):
+    remember_attempts(screen.ctx)
+    report = Mock()
+    monkeypatch.setattr(outing, "report", report)
+    monkeypatch.setattr(outing, "left_page", lambda *_: verified)
+    outing.choose_outing(screen.ctx, screen.image)
+    assert screen.actions[-1] == ("submit", 1)
+    assert report.call_args.args[1] == ("成功" if verified else "未确认")
+    before = screen.actions.copy()
+    outing.choose_outing(screen.ctx, screen.image)
+    if verified:
+        assert len(screen.actions) > len(before)
+        screen.ctx.tasker.post_stop.assert_not_called()
+    else:
+        screen.ctx.tasker.post_stop.assert_called_once()
+        assert screen.actions == before
+
+
+def test_receipt_needs_two_changed_nonblank_frames(screen, monkeypatch):
+    from custom.strategy_result import left_page
+
+    monkeypatch.setattr("custom.produce.shared._detect_disconnect_screen", lambda *_: False)
+    changed = screen.image.copy()
+    changed[::16] = 230
+    get = screen.ctx.tasker.controller.post_screencap.return_value.wait.return_value.get
+    get.side_effect = [changed, screen.image] * 3
+    assert not left_page(screen.ctx, screen.image, lambda _: False)
+    get.side_effect = [changed] * 6
+    assert not left_page(screen.ctx, screen.image, lambda _: True)
+    get.side_effect = [screen.image, changed, changed]
+    assert left_page(screen.ctx, screen.image, lambda _: False)

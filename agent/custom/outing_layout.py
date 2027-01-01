@@ -11,18 +11,22 @@ CENTERS = (696, 798, 900)
 
 def _highlights(image):
     highlighted = []
-    # A long white title can split a solid orange button into short runs.
-    # Count caption strokes only on lines with orange between text and arrows.
-    # The full button body must still pass the original fill and height checks.
-    b, g, r = image[640:960, 220:570, :3].transpose(2, 0, 1)
+    # Read the whole caption band. A highlight needs orange at the sides
+    # and a continuous body, but white caption strokes are part of the button.
+    b, g, r = image[640:960, 62:570, :3].transpose(2, 0, 1)
     orange = (r >= 240) & (g >= 120) & (g <= 190) & (b <= 110)
-    body = orange[:, :320]
-    margin = orange[:, -50:].mean(axis=1) > .7
+    body = orange[:, 22:]
+    rail = (orange[:, :16].mean(axis=1) > .7) | (orange[:, -40:].mean(axis=1) > .7)
     white = (r >= 240) & (g >= 220) & (b >= 220)
-    active = (body | (white[:, :320] & margin[:, None])).mean(axis=1) > .7
+    active = rail & ((body | white[:, 22:]).mean(axis=1) > .7)
     edges = np.diff(np.r_[False, active, False].astype(np.int8))
     for top, bottom in zip(np.flatnonzero(edges == 1), np.flatnonzero(edges == -1)):
-        if 55 <= bottom - top <= 100 and body[top:bottom].mean() > .7:
+        if not 55 <= bottom - top <= 100:
+            continue
+        # Solid orange scanlines above and below the text establish the fill.
+        # A percentage over the entire box would depend on the glyph density.
+        solid = body[top:bottom, :400].mean(axis=1) > .85  # exclude the cost badge
+        if solid[:20].sum() >= 7 and solid[-20:].sum() >= 7:
             highlighted.append([52, 640 + int(top), 616, int(bottom - top)])
     return highlighted
 
@@ -84,7 +88,7 @@ def read_panel(context, image):
     if len(centers) == 2 and (not all(matched[1:]) or (upper == "panel" and not selected)):
         return [], []
     top = centers[0] - 48
-    labels = _ocr(context, image, [68, top, 420, 960 - top], [".*"])
+    labels = _ocr(context, image, [68, top, 500, 960 - top], [".*"])
     result, titles = [], []
     for center in centers:
         words = [row for row in labels if 68 <= row.box[0] <= 180 and 20 <= row.box[3] <= 60
@@ -107,14 +111,11 @@ def _rounded_button(image, y):
     band = image[y - 36:y + 36, 32:680]
     b, g, r = band.transpose(2, 0, 1)
     orange = (r >= 240) & (g >= 120) & (g <= 195) & (b <= 110)
-    if orange[10:-10, 170:515].mean() > .7:
-        fill = orange
-        selected = True
-    else:
-        fill = _neutral(band)
-        selected = False
-    # Two separate ends of the body must be present, away from the badge, title and arrows.
-    if fill[16:56, 240:490].mean() < .7 or fill[27:45, 502:544].mean() < .7:
+    # The label can cover the centre. Test the two long borders and the
+    # curved end independently of the primary reader's caption/fill test.
+    selected = orange[26:46, 30:46].mean() > .7
+    fill = orange if selected else _neutral(band)
+    if any(strip.mean() < .7 for strip in (fill[8:15, 80:460], fill[-15:-8, 80:460], fill[27:45, 502:544])):
         return None
     left = fill[:, :65]
     start = np.where(left.any(axis=1), left.argmax(axis=1), 65)

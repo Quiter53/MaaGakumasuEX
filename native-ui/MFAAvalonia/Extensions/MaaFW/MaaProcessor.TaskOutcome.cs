@@ -30,12 +30,12 @@ public partial class MaaProcessor
         _taskClock.Restart();
     }
 
-    public void ObserveTaskLog(string message)
+    public void ObserveTaskLog(string message, bool agentLog = false)
     {
         var guard = _taskLogGuard;
         if (guard == null) return;
         if (_isWaitingForModal) guard.Reset(_taskClock.Elapsed);
-        else guard.Record(_taskClock.Elapsed, message);
+        else guard.Record(_taskClock.Elapsed, message, agentLog);
     }
 
     private void RecordTaskFailure(string code)

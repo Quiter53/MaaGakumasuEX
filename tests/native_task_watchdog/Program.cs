@@ -47,6 +47,21 @@ guard.Record(At(299), "debug:内部计时");
 Check(guard.Check(At(300), false) == "silent", "Diagnostic noise is not task progress");
 guard.Reset(At(600));
 Check(guard.Check(At(601), false) == null, "New task clears old evidence");
+guard.Reset(At(0));
+for (int i = 0; i < 36; i++)
+{
+    var now = At(10 * i + (i >= 18 ? 85 : 0));
+    guard.Record(now, $"外出第 {i % 3 + 1} 项", agentLog: true);
+    for (int callback = 0; callback <= i % 4; callback++)
+        guard.Record(now, "操作:ProduceRecognitionWorkOptions");
+}
+Check(guard.Check(At(436), false) == "loop", "Interleaved callbacks cannot hide a slow preview loop");
+guard.Record(At(437), "外出结果已确认", agentLog: true);
+Check(guard.Check(At(438), false) == null, "New agent progress cancels the pattern");
+guard.Reset(At(0));
+for (int i = 0; i < 40; i++) guard.Record(At(i), "等待", agentLog: true);
+guard.Record(At(230), "操作:新场景");
+Check(guard.Check(At(235), false) == null, "Stale agent repetition is not a loop");
 var other = new TaskLoopGuard(At(0));
 guard.Record(At(601), "进展");
 Check(other.Check(At(601), false) == "silent", "Instances are isolated");

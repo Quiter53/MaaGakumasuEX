@@ -109,3 +109,16 @@ def test_shape_recovery_rejects_ambiguous_pages(case, monkeypatch):
         image = image[:1000]
     monkeypatch.setattr(outing, "outing_header", lambda *_: None if case == "non_outing" else [65, 48, 85, 26])
     assert outing.recovered_page(Mock(), image) is None
+
+
+@pytest.mark.parametrize("count", [2, 3])
+def test_long_white_caption_does_not_erase_highlight(count):
+    from custom.outing_layout import _highlights
+
+    image = surface(count, 0, (470, 100))
+    cy = CENTERS[-count]
+    image[cy - 17:cy + 17, 90:506:2] = 255
+    image[cy - 17:cy + 17, 91:506:4] = 255
+    assert len(_highlights(image)) == 1
+    boxes, selected = recover_buttons(image)
+    assert len(boxes) == count and selected == 0

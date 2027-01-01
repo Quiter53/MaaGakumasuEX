@@ -9,18 +9,17 @@ namespace MFAAvalonia.Helper;
 public sealed class TaskLoopGuard
 {
     private readonly object _sync = new();
-    private readonly Queue<string> _recent = new();
+    private readonly Repetition _all = new();
+    private readonly Repetition _agent = new();
     private TimeSpan _lastLog;
-    private TimeSpan _repeatSince;
-    private string? _pattern;
-    private int _repeats;
     public TaskLoopGuard(TimeSpan now) => Reset(now);
     public void Reset(TimeSpan now)
     {
         lock (_sync)
         {
-            _recent.Clear(); _pattern = null; _repeats = 0;
-            _lastLog = _repeatSince = now;
+            _all.Reset();
+            _agent.Reset();
+            _lastLog = now;
         }
     }
 
@@ -36,7 +35,7 @@ public sealed class TaskLoopGuard
         return Regex.Replace(text, @"\s+", " ").Trim();
     }
 
-    public void Record(TimeSpan now, string message)
+    public void Record(TimeSpan now, string message, bool agentLog = false)
     {
         if (string.IsNullOrWhiteSpace(message) || message.StartsWith("debug:", StringComparison.OrdinalIgnoreCase)
             || message.StartsWith("trace:", StringComparison.OrdinalIgnoreCase)) return;
@@ -44,9 +43,39 @@ public sealed class TaskLoopGuard
         if (text.Length == 0) return;
         lock (_sync)
         {
-            // A delayed next line does not inherit an old repetition interval.
-            if (now - _lastLog > TimeSpan.FromMinutes(1)) { _pattern = null; _repeats = 0; }
             _lastLog = now;
+            _all.Record(now, text, TimeSpan.FromMinutes(1));
+            // Focus and action callbacks arrive even on failed attempts. Their
+            // varying count must not break a repeating sequence in agent output.
+            if (agentLog) _agent.Record(now, text, TimeSpan.FromMinutes(5));
+        }
+    }
+
+    private sealed class Repetition
+    {
+        private readonly Queue<string> _recent = new();
+        private TimeSpan _last;
+        private TimeSpan _repeatSince;
+        private string? _pattern;
+        private int _repeats;
+
+        public void Reset()
+        {
+            _recent.Clear();
+            _pattern = null;
+            _repeats = 0;
+        }
+
+        public bool Loops(TimeSpan until, int repeats) =>
+            _pattern != null && _repeats >= repeats && until - _repeatSince >= TimeSpan.FromMinutes(3);
+
+        // Require an actual repeat after the deadline. Silence alone is insufficient.
+        public bool AgentLoops(TimeSpan now) => now - _last < TimeSpan.FromMinutes(1) && Loops(_last, 12);
+
+        public void Record(TimeSpan now, string text, TimeSpan gap)
+        {
+            if (now - _last >= gap) Reset();
+            _last = now;
             _recent.Enqueue(text);
             if (_recent.Count > 64) _recent.Dequeue();
             var lines = _recent.ToArray();
@@ -78,7 +107,7 @@ public sealed class TaskLoopGuard
         {
             if (paused) { Reset(now); return null; }
             if (now - _lastLog >= TimeSpan.FromMinutes(5)) return "silent";
-            if (_pattern != null && _repeats >= 30 && now - _repeatSince >= TimeSpan.FromMinutes(3)) return "loop";
+            if (_all.Loops(now, 30) || _agent.AgentLoops(now)) return "loop";
             return null;
         }
     }

@@ -675,7 +675,7 @@ public static class AgentHelper
         catch (Exception) { }
         if (outData.StartsWith("tasklog:", StringComparison.Ordinal))
         {
-            try { processor.ObserveTaskLog(Newtonsoft.Json.JsonConvert.DeserializeObject<string>(outData.Substring(8)) ?? ""); }
+            try { processor.ObserveTaskLog(Newtonsoft.Json.JsonConvert.DeserializeObject<string>(outData.Substring(8)) ?? "", agentLog: true); }
             catch (Newtonsoft.Json.JsonException) { /* An incomplete log must not interrupt the agent reader. */ }
             return;
         }

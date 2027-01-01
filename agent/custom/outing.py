@@ -8,9 +8,10 @@ from utils import logger
 
 from .hif import _ocr, outing_header
 from .ocr_text import compact_ocr, normalize_label
-from .outing_layout import read_panel, recover_buttons
+from .outing_layout import read_panel, _highlights, recover_buttons
 from .frame_geometry import reference_frame
 from .cultivation_hud import read_health, read_points
+from .strategy_result import report, left_page
 
 
 @dataclass(frozen=True)
@@ -108,7 +109,7 @@ def recovered_page(context, image):
     # Names are optional identity checks, never a source of recovery coordinates.
     labels = []
     for x, y, _, h in boxes:
-        words = _texts(context, image, [x + 15, y, 420, h])
+        words = _texts(context, image, [x + 15, y, 500, h])
         labels.append("".join(compact_ocr(row.text) for row in words))
     return boxes, labels, selected
 
@@ -116,18 +117,14 @@ def recovered_page(context, image):
 def _read_page(context, image):
     rows, labels = read_panel(context, image)
     if not rows:
-        return recovered_page(context, image)
+        return None
     if len(rows) not in (2, 3) or any(row[0] != "null" for row in rows):
         return None
     boxes = [row[1] for row in rows]
-    selected = []
-    for index, (_, y, _, h) in enumerate(boxes):
-        # The first click fills the whole row orange. A badge alone cannot
-        # count as a preview, and two orange rows mean a transition.
-        band = image[y + 12:y + h - 12, 210:545, :3]
-        if _orange(band).mean() > .7:
-            selected.append(index)
-    if len(selected) > 1 or (not selected and preview_visible(image)):
+    highlights = _highlights(image)
+    selected = [i for i, (_, y, _, h) in enumerate(boxes)
+                if any(abs(top + height / 2 - y - h / 2) <= 12 for _, top, _, height in highlights)]
+    if len(selected) > 1 or len(highlights) != len(selected) or (not selected and preview_visible(image)):
         return None
     return boxes, labels, selected[0] if selected else None
 
@@ -135,7 +132,7 @@ def _read_page(context, image):
 def selected_outing_box(context, image):
     """The orange preview obscures the white button templates on resume."""
     if preview_visible(image):
-        page = _read_page(context, image)
+        page = _read_page(context, image) or recovered_page(context, image)
         if page and page[2] is not None:
             return page[0][page[2]]
     return None
@@ -160,16 +157,65 @@ def _preview(context, image, index, badge, health, first_top=661):
     return parse_offer(index, badge, text, delta, health)
 
 
+def _attempt(context, labels, *, reset=False, submitted=False):
+    """Keep one event's retry budget across fresh Maa action instances."""
+    node = "ProduceWorkOptionsTemplate"
+    data = context.get_node_data(node)
+    attach = data.get("attach") if isinstance(data, dict) else None
+    previous = attach.get("outing_attempt") if isinstance(attach, dict) else None
+    names = [normalize_label(title) for title in labels]
+    same = False
+    if isinstance(previous, dict) and previous.get("count") == len(names):
+        known = previous.get("titles", [])
+        same = not any(a and b and a != b for a, b in zip(known, names))
+    attempts = int(previous.get("attempts", 0)) if same else 0
+    if not reset and not submitted and same and previous.get("submitted"):
+        return -1
+    if not submitted:
+        attempts += 1
+    state = dict(count=len(names), titles=names, attempts=0 if reset else attempts, submitted=submitted)
+    context.override_pipeline({node: {"attach": {"outing_attempt": state}}})
+    return attempts
+
+
 def choose_outing(context, image, *, prefer_sleep=False, prefer_free=False, recovery=False):
     """A single click previews a row. Only a verified orange row may be submitted."""
     from .produce.shared import _detect_disconnect_screen
 
     tasker = context.tasker
-    read = recovered_page if recovery else _read_page
-    page = read(context, image)
-    if not page or tasker.stopping:
+    def read(frame):
+        nonlocal recovery
+        if not recovery:
+            current = _read_page(context, frame)
+            if current:
+                return current
+            recovery = True
+            report("外出", "未完成", "按钮或标题缺失，切换到轮廓保底")
+        return recovered_page(context, frame)
+
+    if tasker.stopping:
+        return
+    if recovery:
+        report("外出", "未完成", "常规入口未命中，改用轮廓保底")
+    page = read(image)
+    if not page:
+        report("外出", "未确认", "未得到完整按钮，未点击", recovery=recovery)
         return
     boxes, labels, selected = page
+    attempt = _attempt(context, labels)
+    if attempt < 0 or attempt > 2:
+        reason = "已发出确认但未核实切页，不重复扣款" if attempt < 0 else "同一外出连续两轮未完成"
+        report("外出", "未确认", reason + "，停止任务并保留现场", recovery=True)
+        tasker.post_stop()
+        return
+    if attempt == 2 and not recovery:
+        report("外出", "未完成", "同一事件再次进入，改用独立轮廓保底")
+        recovery = True
+        page = read(image)
+        if not page:
+            report("外出", "未确认", "轮廓不完整，未点击", recovery=True)
+            return
+        boxes, labels, selected = page
     if recovery:
         logger.info(f"外出按按钮轮廓恢复，已核对 {len(boxes)} 项")
     health = read_health(context, image)
@@ -196,13 +242,16 @@ def choose_outing(context, image, *, prefer_sleep=False, prefer_free=False, reco
         image = tasker.controller.post_screencap().wait().get()
         if image is None or _detect_disconnect_screen(context, image):
             return False
-        current = read(context, image)
+        current = read(image)
         if not current:
+            report("外出", "未确认", "画面已变化或按钮不完整，未提交", recovery=recovery)
             return False
         fresh, names, selected = current
         if len(fresh) != len(boxes) or any(abs(a[1] - b[1]) > 8 for a, b in zip(boxes, fresh)):
+            report("外出", "未完成", "选项数或位置改变，取消本轮", recovery=recovery)
             return False
         if any(a and b and normalize_label(a) != normalize_label(b) for a, b in zip(labels, names)):
+            report("外出", "未完成", "选项标题改变，取消本轮", recovery=recovery)
             return False
         boxes = fresh
         return not tasker.stopping
@@ -239,7 +288,7 @@ def choose_outing(context, image, *, prefer_sleep=False, prefer_free=False, reco
         else:
             logger.info(f"外出{title(index)}未确认收益或点数不足，跳过")
     if not offers:
-        logger.warning("外出未确认可用奖励，重新识别，不提交选项")
+        report("外出", "未完成", "无可确认且付得起的选项，未提交", recovery=recovery)
         return
 
     def hif_sleep(offer):
@@ -259,10 +308,13 @@ def choose_outing(context, image, *, prefer_sleep=False, prefer_free=False, reco
 
     best = max(offers, key=rank)
     index = best.index
-    if not observe() or not reveal(index) or selected != index:
+    if not observe() or not reveal(index):
+        return
+    if selected != index:
+        report("外出", "未完成", "目标未高亮，不补点", recovery=recovery)
         return
     if _preview(context, image, index, badges[index], health, boxes[0][1]) != best or tasker.stopping:
-        logger.info("外出预览已变化，重新识别")
+        report("外出", "未确认", "复核时收益变化或任务停止，不提交", recovery=recovery)
         return
     if len(offers) == 1:
         reason = "唯一确认可用的选项"
@@ -276,5 +328,11 @@ def choose_outing(context, image, *, prefer_sleep=False, prefer_free=False, reco
         reason = "低体力优先回复"
     else:
         reason = "优先" + best.rewards[0] if best.rewards else "比较实际回复量和消耗"
-    logger.info(f"外出选择{title(index)}{best.summary()}（{reason}）")
+    logger.info(f"外出选择{title(index)}{best.summary()}（{reason}），待确认")
+    _attempt(context, labels, submitted=True)
     click(index)
+    if left_page(context, image, lambda frame: outing_header(context, frame) or recover_buttons(frame)):
+        _attempt(context, labels, reset=True)
+        report("外出", "成功", f"{title(index)}已确认离开选项页", recovery=recovery)
+    else:
+        report("外出", "未确认", "已提交，尚未核实切页，不重复点击", recovery=recovery)

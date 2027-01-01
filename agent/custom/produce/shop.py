@@ -16,6 +16,7 @@ from custom.card_visual import classify_rarity, rarity_priority, match_card_cata
 from custom.drink_policy import TARGET_NAMES
 from custom.battle_drinks import BattleDrinkSession
 from custom.frame_geometry import reference_frame
+from custom.strategy_result import report
 from maa.agent.agent_server import AgentServer
 
 from . import shared
@@ -205,7 +206,7 @@ class ProduceShoppingAuto(CustomAction):
             logger.info(
                 "咨询本次访问已检查删牌，继续购物，不再打开删除列表"
                 if skip_delete
-                else f"咨询跳过删除: 入口={bool(delete_entry)} 积分={points} 费用={delete_cost}"
+                else f"咨询删除 · 原策略跳过，{'入口已确认' if delete_entry else '未确认入口'}，余额 {points} P，费用 {delete_cost} P"
             )
 
         # The shop never changes stock unless the user presses refresh.  Scan
@@ -637,7 +638,7 @@ class ProduceShoppingAuto(CustomAction):
             if scanner._interrupted:
                 self._disconnect_detected = True
                 return "disconnected"
-            logger.info("咨询删除牌库暂未稳定，跳过本次删除")
+            report("咨询删除", "跳过", "牌库暂未稳定")
             return self._cancel_delete(context)
         selected = scanner._scan_source(context, blacklist, whitelist, replacement, change=False, initial_page=initial_page, strict=True)
         if context.tasker.stopping:
@@ -646,7 +647,7 @@ class ProduceShoppingAuto(CustomAction):
             self._disconnect_detected = True
             return "disconnected"
         if selected is None:
-            logger.info("咨询未找到可安全删除的 N、黑名单或 R，取消删除并继续商店；不删除替换名单牌")
+            report("咨询删除", "跳过", "未找到可安全删除的目标，取消删除并继续商店")
             return self._cancel_delete(context)
         if not selected.get("detail_selected"):
             image = context.tasker.controller.post_screencap().wait().get()
@@ -687,7 +688,7 @@ class ProduceShoppingAuto(CustomAction):
                 invoice = current
             else:
                 invoice = None
-        logger.warning("咨询删除确认弹窗未完整核实，不提交、不按成功处理")
+        report("咨询删除", "未完成", "确认弹窗未核实，不提交")
         return "uncertain"
 
     @staticmethod
@@ -800,9 +801,10 @@ class ProduceShoppingAuto(CustomAction):
             settled = self._recognize_points(context, image) == invoice["after"] and not read_delete_confirmation(context, image)
             confirmations = confirmations + 1 if settled else 0
             if confirmations >= 2:
-                logger.success(f"咨询删除已确认扣款: name={selected['name']} rarity={selected['rarity']} reason_rank={selected['delete_rank']}")
+                reason = {4: "多余副本", 3: "N 卡", 2: "黑名单", 1: "R 卡"}.get(selected["delete_rank"], "策略目标")
+                report("咨询删除", "成功", f"「{selected['name']}」命中{reason}，余额已核实 {invoice['before']} → {invoice['after']} P")
                 return "deleted"
-        logger.warning("咨询删除扣款未确认，保留现场，不重复点击")
+        report("咨询删除", "未确认", "扣款未核实，保留现场，不重复点击")
         return "uncertain"
 
     @staticmethod

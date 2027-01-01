@@ -23,6 +23,7 @@ from custom.drink_policy import TARGET_NAMES
 from custom.reward_counts import parse_remaining, reconcile_task_start
 from custom.reward_layout import reward_card_row, strengthen_card_boxes
 from custom.frame_geometry import reference_frame
+from custom.strategy_result import report, left_page
 from maa.agent.agent_server import AgentServer
 
 from . import shared
@@ -61,16 +62,17 @@ class ProduceChooseStrengthenAuto(CustomAction):
             previous = signature if boxes else None
             time.sleep(0.25)
         else:
-            logger.warning("未能稳定识别可强化的卡牌，返回页面识别")
+            report("强化", "未完成", "可强化卡牌未稳定，未提交")
             return True
         candidates = reward._evaluate(context, image, verified_boxes=boxes)
         if context.tasker.stopping or not candidates:
+            report("强化", "未完成", "任务停止或没有可选卡，未提交")
             return True
         plan = current_plan(context, lists)
         if plan:
             candidates = [item for item in candidates if plan.can_strengthen(card_from_tile(item))]
             if not candidates:
-                logger.warning("HIF 做卡 · 未找到可确认且不影响未强化目标的牌，暂停等待手动选择")
+                report("HIF 做卡强化", "跳过", "保护未强化目标，暂停等待手动选择")
                 context.tasker.post_stop()
                 return False
             selected = max(candidates, key=lambda item: (plan.strengthen(card_from_tile(item)), self.selection_key(item, whitelist)))
@@ -84,14 +86,30 @@ class ProduceChooseStrengthenAuto(CustomAction):
         # with a fresh frame after selection rather than a cached box.
         current = context.tasker.controller.post_screencap().wait().get()
         if not reference_frame(current) or shared._detect_disconnect_screen(context, current):
+            report("强化", "未完成", "选卡后画面无效或连接中断，未提交")
             return True
         flag = context.run_recognition("ProduceChooseStrengthenFlag", current)
         confirm = context.run_recognition("ProduceChooseStrengthen", current) if flag and flag.hit else None
         if confirm and confirm.hit:
-            reason = "白名单优先，" if selected["name_key"] in whitelist else ""
-            extra = "再动" if selected["extra_action"] == "yes" else "普通"
-            logger.info(f"强化选择：{selected['name']}（{reason}{selected['rarity']}，{extra}，可选 {len(candidates)} 张）")
-            context.run_task("ProduceChooseStrengthen")
+            reason = "白名单优先" if selected["name_key"] in whitelist else "稀有度与再动排序"
+            if plan:
+                reason = "做卡目标优先，" + reason
+            elif whitelist and selected["name_key"] not in whitelist:
+                reason = "白名单未命中，" + reason
+            name = selected["name"] or "未命名卡"
+            logger.info(f"强化选择：{name}（{reason}，可选 {len(candidates)} 张），待确认")
+            result = context.run_task("ProduceChooseStrengthen")
+
+            def still_here(frame):
+                detail = context.run_recognition("ProduceChooseStrengthenFlag", frame)
+                return bool(detail and detail.hit)
+
+            if result and getattr(result, "succeeded", True) and left_page(context, current, still_here):
+                report("强化", "成功", f"{name} 已提交，已离开强化页")
+            else:
+                report("强化", "未确认", f"{name} 的确认动作或切页未核实")
+        else:
+            report("强化", "未完成", "选卡后未确认可用按钮，未提交")
         return True
 
 
@@ -1999,7 +2017,7 @@ class ProduceHIFChangeSourceAuto(ProduceHIFAttributeBase):
                 changed = before is not None and image.shape == before.shape and not self._same_page(before, image)
                 missing = missing + 1 if clicked and changed else 0
                 if missing >= 2:
-                    logger.success("HIF换卡：已提交换出牌并确认页面推进")
+                    report("HIF 换卡", "成功", f"换出「{selected['name']}」后已确认切页")
                     return True
                 continue
             missing = 0
@@ -2034,7 +2052,7 @@ class ProduceHIFChangeSourceAuto(ProduceHIFAttributeBase):
                 before = image.copy()
                 self._click_box(context, list(buttons[0].box), double=False)
                 clicked = True
-        logger.warning("HIF换卡：换出提交尚未确认，不重复提交，交回主流程重识别")
+        report("HIF 换卡", "未确认", "换出后尚未切页，不重复提交")
         return False
 
     def _defer_source(self, context, reason):
