@@ -267,6 +267,17 @@ def test_resume_badged_outing_with_a_long_highlighted_title(case, monkeypatch):
     ctx.tasker.controller.post_click.assert_not_called()
 
 
+@pytest.mark.parametrize("dialog", [None, "ProduceChooseDrinkRewardFlag", "ProduceChooseCardRewardFlag"])
+def test_reward_dialog_can_keep_outing_header(monkeypatch, dialog):
+    ctx = Mock()
+    ctx.run_recognition.side_effect = lambda name, _: NS(hit=name == dialog)
+    monkeypatch.setattr(outing, "outing_header", lambda *_: [68, 49, 85, 26])
+    frame = np.zeros((1280, 720, 3), np.uint8)
+    assert outing._still_choosing(ctx, frame) is (dialog is None)
+    frame[661:741, 53:667] = (67, 147, 255)
+    assert outing._still_choosing(ctx, frame)
+
+
 def remember_attempts(context):
     nodes = {}
     context.get_node_data.side_effect = nodes.get

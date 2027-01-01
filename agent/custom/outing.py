@@ -178,6 +178,20 @@ def _attempt(context, labels, *, reset=False, submitted=False):
     return attempts
 
 
+def _still_choosing(context, frame):
+    if recover_buttons(frame) or preview_visible(frame):
+        return True
+    if not outing_header(context, frame):
+        return False
+    # Reward dialogs keep the outing header. Require a positive dialog match
+    # before accepting that the buttons have disappeared on this screen.
+    for name in ("ProduceChooseDrinkRewardFlag", "ProduceChooseCardRewardFlag"):
+        detail = context.run_recognition(name, frame)
+        if detail and detail.hit:
+            return False
+    return True
+
+
 def choose_outing(context, image, *, prefer_sleep=False, prefer_free=False, recovery=False):
     """A single click previews a row. Only a verified orange row may be submitted."""
     from .produce.shared import _detect_disconnect_screen
@@ -331,7 +345,7 @@ def choose_outing(context, image, *, prefer_sleep=False, prefer_free=False, reco
     logger.info(f"外出选择{title(index)}{best.summary()}（{reason}），待确认")
     _attempt(context, labels, submitted=True)
     click(index)
-    if left_page(context, image, lambda frame: outing_header(context, frame) or recover_buttons(frame)):
+    if left_page(context, image, lambda frame: _still_choosing(context, frame)):
         _attempt(context, labels, reset=True)
         report("外出", "成功", f"{title(index)}已确认离开选项页", recovery=recovery)
     else:
