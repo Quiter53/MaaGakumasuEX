@@ -6,8 +6,9 @@ from dataclasses import dataclass
 
 from utils import logger
 
-from .hif import _ocr, read_outing_choices
-from .ocr_text import compact_ocr
+from .hif import _ocr, outing_header
+from .ocr_text import compact_ocr, normalize_label
+from .outing_layout import read_panel, recover_buttons
 from .frame_geometry import reference_frame
 from .cultivation_hud import read_health, read_points
 
@@ -95,23 +96,38 @@ def preview_visible(image):
     return (bands > .7).sum() >= 12
 
 
+def recovered_page(context, image):
+    """Recover from silhouettes even when normal templates or caption OCR fail."""
+    layout = recover_buttons(image)
+    if not layout or not outing_header(context, image):
+        return None
+    boxes, selected = layout
+    # A partial highlight must not be interpreted as a fresh choice.
+    if selected is None and preview_visible(image):
+        return None
+    # Names are optional identity checks, never a source of recovery coordinates.
+    labels = []
+    for x, y, _, h in boxes:
+        words = _texts(context, image, [x + 15, y, 420, h])
+        labels.append("".join(compact_ocr(row.text) for row in words))
+    return boxes, labels, selected
+
+
 def _read_page(context, image):
-    rows = read_outing_choices(context, image)
+    rows, labels = read_panel(context, image)
+    if not rows:
+        return recovered_page(context, image)
     if len(rows) not in (2, 3) or any(row[0] != "null" for row in rows):
         return None
     boxes = [row[1] for row in rows]
-    names = _texts(context, image, [68, 640, 420, 320])
-    labels = []
     selected = []
     for index, (_, y, _, h) in enumerate(boxes):
-        labels.append("".join(compact_ocr(row.text) for row in names
-                              if abs(row.box[1] + row.box[3] / 2 - y - h / 2) <= 24))
         # The first click fills the whole row orange. A badge alone cannot
         # count as a preview, and two orange rows mean a transition.
         band = image[y + 12:y + h - 12, 210:545, :3]
         if _orange(band).mean() > .7:
             selected.append(index)
-    if len(selected) > 1:
+    if len(selected) > 1 or (not selected and preview_visible(image)):
         return None
     return boxes, labels, selected[0] if selected else None
 
@@ -128,8 +144,8 @@ def selected_outing_box(context, image):
 def _preview(context, image, index, badge, health, first_top=661):
     # The insufficient-points notice can extend below the effect panel.
     # The effect panel can extend lower when there are only two choices.
-    bottom = first_top - 26
-    words = _texts(context, image, [36, 385, 656, first_top + 10 - 385])
+    bottom = first_top - 12
+    words = _texts(context, image, [36, 385, 656, bottom - 385])
     changes = _texts(context, image, [150, 48, 136, 117])
     delta = 0
     for row in changes:
@@ -140,19 +156,22 @@ def _preview(context, image, index, badge, health, first_top=661):
             if _cost(badge) and _cost(text) != _cost(badge):
                 return None
             badge = text + badge
-    text = "".join(row.text for row in words if row.box[1] < bottom)
+    text = "".join(row.text for row in words if row.box[1] + row.box[3] / 2 < bottom)
     return parse_offer(index, badge, text, delta, health)
 
 
-def choose_outing(context, image, *, prefer_sleep=False, prefer_free=False):
+def choose_outing(context, image, *, prefer_sleep=False, prefer_free=False, recovery=False):
     """A single click previews a row. Only a verified orange row may be submitted."""
     from .produce.shared import _detect_disconnect_screen
 
     tasker = context.tasker
-    page = _read_page(context, image)
+    read = recovered_page if recovery else _read_page
+    page = read(context, image)
     if not page or tasker.stopping:
         return
     boxes, labels, selected = page
+    if recovery:
+        logger.info(f"外出按按钮轮廓恢复，已核对 {len(boxes)} 项")
     health = read_health(context, image)
     points = read_points(context, image)
     low = bool(health and (health[0] < 8 or health[0] < health[1] * .2))
@@ -177,13 +196,13 @@ def choose_outing(context, image, *, prefer_sleep=False, prefer_free=False):
         image = tasker.controller.post_screencap().wait().get()
         if image is None or _detect_disconnect_screen(context, image):
             return False
-        current = _read_page(context, image)
+        current = read(context, image)
         if not current:
             return False
         fresh, names, selected = current
         if len(fresh) != len(boxes) or any(abs(a[1] - b[1]) > 8 for a, b in zip(boxes, fresh)):
             return False
-        if any(a and b and a != b for a, b in zip(labels, names)):
+        if any(a and b and normalize_label(a) != normalize_label(b) for a, b in zip(labels, names)):
             return False
         boxes = fresh
         return not tasker.stopping

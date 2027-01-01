@@ -161,11 +161,11 @@ class ProduceChooseOptionsAuto(CustomAction):
         image = context.tasker.controller.post_screencap().wait().get()
         from custom.outing import choose_outing, preview_visible
 
-        if preview_visible(image) and outing_header(context, image):
-            choose_outing(context, image)
-            return True
         params = action_params(argv.custom_action_param)
         fallback = params.get("consecutive_failure_fallback") is True
+        if (fallback or preview_visible(image)) and outing_header(context, image):
+            choose_outing(context, image, recovery=fallback)
+            return True
         if fallback:
             from custom.reco.options_fallback import read_fallback_options
 

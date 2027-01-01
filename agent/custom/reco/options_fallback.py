@@ -157,6 +157,15 @@ class ProduceOptionsFailureFallback(CustomRecognition):
         if strict and strict.hit:
             self.gate.reset()
             return None
+        # Outings have two or three controls. Recover their geometry independently
+        # of the shared three-template gate and never submit from this recognition.
+        from custom.outing import recovered_page
+
+        page = recovered_page(context, image)
+        if page:
+            self.gate.reset()
+            boxes, _, selected = page
+            return CustomRecognition.AnalyzeResult(box=boxes[selected or 0], detail={"outing_recovery": True})
         # Avoid four extra template passes on unrelated pages.
         raw = getattr(strict, "all_results", []) if strict else []
         if not validated_rows([("shape", list(r.box), float(r.score)) for r in raw]):

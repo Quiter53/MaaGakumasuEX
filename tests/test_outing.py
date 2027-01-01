@@ -53,11 +53,11 @@ def test_resume_preview_requires_neutral_rows_not_just_orange(monkeypatch):
     frame[763:843, 53:667] = (67, 147, 255)
     monkeypatch.setattr(STRICT_MEMO, "recognize", lambda *_: None)
     monkeypatch.setattr(outing, "_texts", lambda *_: [])
-    monkeypatch.setattr(outing, "read_outing_choices", lambda *_: [])
+    monkeypatch.setattr(outing, "read_panel", lambda *_: ([], []))
     entry = ProduceWorkOptionsStrict()
     assert entry.analyze(Mock(), NS(image=frame)) is None
     rows = [("null", box, .95) for box in BOXES]
-    monkeypatch.setattr(outing, "read_outing_choices", lambda *_: rows)
+    monkeypatch.setattr(outing, "read_panel", lambda *_: (rows, NAMES))
     assert entry.analyze(Mock(), NS(image=frame)).box == BOXES[1]
     frame[661:741, 53:667] = (67, 147, 255)
     assert entry.analyze(Mock(), NS(image=frame)) is None
@@ -112,6 +112,7 @@ def screen(monkeypatch):
     page.boxes, page.labels = BOXES, NAMES
     ctx.tasker.controller.post_click.side_effect = press
     monkeypatch.setattr(outing, "_read_page", read_page)
+    monkeypatch.setattr(outing, "recovered_page", read_page)
     monkeypatch.setattr(outing, "read_health", lambda *_: page.health)
     monkeypatch.setattr(outing, "read_points", lambda *_: page.points)
     monkeypatch.setattr(outing, "_texts", words)
