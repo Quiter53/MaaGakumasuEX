@@ -222,12 +222,6 @@ class ProduceChooseRewardAuto(CustomAction):
             # reward prompt before clicking; on a transition it just returns.
             return self._fallback_select(context, image)
 
-        # A connection dialog can leave the reward title readable behind it.
-        # Yield before probing the row or invoking any recommendation fallback.
-        if isinstance(image, np.ndarray) and shared._detect_disconnect_screen(context, image):
-            logger.debug("奖励页被通信弹窗遮挡，交回网络恢复")
-            return True
-
         lists = shared._load_card_lists()
         blacklist = set(lists["blacklist"]["cards"]) if lists["blacklist"]["enabled"] else set()
         whitelist = set(lists["whitelist"]["cards"]) if lists["whitelist"]["enabled"] else set()
@@ -245,6 +239,11 @@ class ProduceChooseRewardAuto(CustomAction):
 
         image, evaluated = self._wait_for_stable_cards(context)
         if not evaluated:
+            # A connection dialog can leave the card title visible behind it.
+            # Check the interrupted frame before recovery can consume it.
+            if context.tasker.stopping or shared._detect_disconnect_screen(context, image):
+                logger.debug("奖励候选采样中断，交回停止或通信恢复流程")
+                return True
             image, evaluated = self._recover_reward_page(context, allow_remove=shared._REWARD_BUDGETS["remove"].pending_before is not None)
         if not evaluated:
             if context.tasker.stopping or shared._detect_disconnect_screen(context, image):

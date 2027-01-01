@@ -233,9 +233,10 @@ class RewardRecoveryTest(unittest.TestCase):
         action = ProduceChooseRewardAuto()
         with patch.object(action, "_reward_kind", return_value="card"), patch.object(
             action, "_fallback_select"
-        ) as fallback, patch.object(action, "_wait_for_stable_cards") as wait_for_cards:
+        ) as fallback, patch.object(action, "_recover_reward_page") as recover, patch.object(action, "_evaluate") as evaluate:
             self.assertTrue(action.run(scene, None))
-        wait_for_cards.assert_not_called()
+        recover.assert_not_called()
+        evaluate.assert_not_called()
         fallback.assert_not_called()
         self.assertEqual(scene.clicks, [])
 
